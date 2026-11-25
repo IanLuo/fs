@@ -479,11 +479,12 @@ type ReapInput struct {
 
 // Reaped is one launch and what happened to it.
 type Reaped struct {
-	Task    string `json:"task"`
-	Session string `json:"session"`
-	Pane    string `json:"pane,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Reason  string `json:"reason"`
+	Task     string `json:"task"`
+	Session  string `json:"session"`
+	Pane     string `json:"pane,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Reason   string `json:"reason"`
+	Checkout string `json:"checkout,omitempty"`
 }
 
 // ReapResult is the pass.
@@ -571,8 +572,10 @@ func Reap(s *memory.Store, in ReapInput, l Launcher) (ReapResult, error) {
 			reason := roundOver(task, ix, ex.Session, now)
 			switch {
 			case !alive:
+				// The agent is gone, so nothing can finish its round: the pane is
+				// already closed and the checkout it stood in has no reader left.
 				out.Closed = append(out.Closed, Reaped{Task: ex.Task, Session: ex.Session, Pane: ex.Pane, Name: ex.Name,
-					Reason: "agent gone"})
+					Reason: "agent gone", Checkout: reapCheckout(tasks, ix, now, ex)})
 			case status == StatusWorking:
 				out.Kept = append(out.Kept, Reaped{Task: ex.Task, Session: ex.Session, Pane: ex.Pane, Name: ex.Name,
 					Reason: "still working"})
@@ -582,8 +585,10 @@ func Reap(s *memory.Store, in ReapInput, l Launcher) (ReapResult, error) {
 						Reason: "close failed: " + cerr.Error()})
 					continue
 				}
+				// The pane first, then the directory: a checkout is not removed
+				// while a process could still be writing in it.
 				out.Closed = append(out.Closed, Reaped{Task: ex.Task, Session: ex.Session, Pane: ex.Pane, Name: ex.Name,
-					Reason: reason})
+					Reason: reason, Checkout: reapCheckout(tasks, ix, now, ex)})
 			default:
 				out.Kept = append(out.Kept, Reaped{Task: ex.Task, Session: ex.Session, Pane: ex.Pane, Name: ex.Name,
 					Reason: "round still open"})
@@ -591,6 +596,48 @@ func Reap(s *memory.Store, in ReapInput, l Launcher) (ReapResult, error) {
 		}
 	}
 	return out, nil
+}
+
+// reapCheckout answers what became of the review checkout fs made for one launch.
+// It removes it when fs made it, it is clean, it still exists and no live claim
+// holds the task — and names the reason it stayed otherwise. Empty when there is
+// nothing to settle. The path is the one the launch recorded; the repository is
+// the development task's, because a checkout belongs to the tree it was cut from.
+//
+// This is the second of the two sites that remove a checkout. The first is a close.
+// A round that ends any other way — a verdict, a lapse, an agent that vanished —
+// leaves its directory behind without this, and a leaked directory blocks the next
+// dispatch at the same digest, because the path is minted from the commit.
+func reapCheckout(tasks map[string]Task, ix *memory.Index, now time.Time, ex launchExtra) string {
+	if !ex.Worktree || ex.Dir == "" {
+		return ""
+	}
+	if !exists(ex.Dir) {
+		return ""
+	}
+	if held, ok := ix.Claim(ex.Task); ok && held.Live(now) {
+		return "checkout kept: the task is still held"
+	}
+	repo := ""
+	if task, ok := tasks[ex.Task]; ok {
+		if dev, ok := tasks[task.ParentDev]; ok {
+			repo = dev.ProjectPath
+		}
+	}
+	if repo == "" {
+		return fmt.Sprintf("checkout %s kept: the development task records no repository", ex.Dir)
+	}
+	clean, err := worktreeClean(ex.Dir)
+	if err != nil {
+		return fmt.Sprintf("checkout %s left in place: %v", ex.Dir, err)
+	}
+	if !clean {
+		return fmt.Sprintf("checkout %s kept: it has uncommitted work", ex.Dir)
+	}
+	if err := removeWorktree(repo, ex.Dir); err != nil {
+		return fmt.Sprintf("checkout %s left in place: %v", ex.Dir, err)
+	}
+	return "checkout removed"
 }
 
 // roundOver names why a launch's round has ended, or "" when it has not. It reads

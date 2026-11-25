@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/flagship-dev/flagship/internal/coord"
 	"github.com/flagship-dev/flagship/internal/memory"
@@ -88,13 +89,15 @@ type reviewWorktreeRound struct {
 	repo   string
 	head   string
 	dir    string
+	fake   *fakeLauncher
+	now    *time.Time
 }
 
 func newReviewWorktreeRound(t *testing.T) reviewWorktreeRound {
 	t.Helper()
 	gitEnv(t)
 	repo, head := newRepo(t)
-	s, _ := open(t)
+	s, now := open(t)
 
 	dev := devTaskIn(t, s, "p", repo)
 	claim(t, s, "p", "s-dev", dev.Tid)
@@ -104,16 +107,17 @@ func newReviewWorktreeRound(t *testing.T) reviewWorktreeRound {
 		Digest: head, Note: "ready for review",
 	})
 
+	fake := &fakeLauncher{}
 	started, err := coord.Dispatch(s, coord.DispatchInput{
 		Project: "p", Task: review.Tid, NoWait: true, Worktree: true,
-	}, &fakeLauncher{})
+	}, fake)
 	if err != nil {
 		t.Fatalf("dispatch with --worktree: %v", err)
 	}
 	claim(t, s, "p", started.Session, review.Tid)
 	return reviewWorktreeRound{
 		s: s, dev: dev, review: review, revSid: started.Session,
-		repo: repo, head: head, dir: started.Dir,
+		repo: repo, head: head, dir: started.Dir, fake: fake, now: now,
 	}
 }
 
@@ -324,5 +328,87 @@ func TestDoneNeverRemovesADirectoryFsDidNotMake(t *testing.T) {
 	}
 	if info, err := os.Stat(mine); err != nil || !info.IsDir() {
 		t.Fatalf("fs removed a directory it did not make: %v", err)
+	}
+}
+
+// idleAll makes every pane the round started report idle, so reap may decide a
+// round is over rather than reporting it still working.
+func (r reviewWorktreeRound) idleAll() {
+	for pane := range r.fake.status {
+		r.fake.status[pane] = coord.StatusIdle
+	}
+}
+
+// TestReapRemovesTheCheckoutOfARoundThatEndedInFeedback: the second of the two
+// sites that remove a checkout. Without it a failed round leaves its directory
+// behind forever, and a leaked directory blocks the next dispatch at the same
+// digest, because the review's path is minted from the commit.
+func TestReapRemovesTheCheckoutOfARoundThatEndedInFeedback(t *testing.T) {
+	r := newReviewWorktreeRound(t)
+	report(t, r.s, coord.ReportInput{
+		Project: "p", Session: r.revSid, Task: r.review.Tid, Role: "review",
+		State: "fail", Note: "the parser misses empty input",
+	})
+	r.idleAll()
+	*r.now = r.now.Add(2 * memory.DefaultTTL)
+
+	res, err := coord.Reap(r.s, coord.ReapInput{Project: "p"}, r.fake)
+	if err != nil {
+		t.Fatalf("reap: %v", err)
+	}
+	if len(res.Closed) != 1 || res.Closed[0].Checkout != "checkout removed" {
+		t.Fatalf("reap = %+v, want one close that removed the checkout", res)
+	}
+	if _, err := os.Stat(r.dir); !os.IsNotExist(err) {
+		t.Fatalf("checkout %s still exists: %v", r.dir, err)
+	}
+	if n := checkedOut(t, r.repo); n != 1 {
+		t.Fatalf("git worktree list has %d entries, want only the repository", n)
+	}
+}
+
+// TestReapKeepsTheCheckoutOfARoundStillHeld: a live claim outranks a dead pane. A
+// reviewer that re-claimed the task for the next round is standing in that
+// directory, so closing the pane it no longer has must not take its tree too.
+func TestReapKeepsTheCheckoutOfARoundStillHeld(t *testing.T) {
+	r := newReviewWorktreeRound(t)
+	r.fake.status = nil // every pane the launcher knew is gone
+
+	res, err := coord.Reap(r.s, coord.ReapInput{Project: "p"}, r.fake)
+	if err != nil {
+		t.Fatalf("reap: %v", err)
+	}
+	if len(res.Closed) != 1 || res.Closed[0].Checkout != "checkout kept: the task is still held" {
+		t.Fatalf("reap = %+v, want the checkout kept because the claim is live", res)
+	}
+	if info, err := os.Stat(r.dir); err != nil || !info.IsDir() {
+		t.Fatalf("checkout %s is gone: %v", r.dir, err)
+	}
+}
+
+// TestReapKeepsADirtyCheckout: uncommitted work is someone's work in progress, so
+// it is a question, never a deletion. The pane closes; the directory stays and the
+// answer says why.
+func TestReapKeepsADirtyCheckout(t *testing.T) {
+	r := newReviewWorktreeRound(t)
+	report(t, r.s, coord.ReportInput{
+		Project: "p", Session: r.revSid, Task: r.review.Tid, Role: "review",
+		State: "blocked", Note: "waiting on a decision",
+	})
+	if err := os.WriteFile(filepath.Join(r.dir, "wip.txt"), []byte("half a fix\n"), 0o644); err != nil {
+		t.Fatalf("dirty the checkout: %v", err)
+	}
+	r.idleAll()
+	*r.now = r.now.Add(2 * memory.DefaultTTL)
+
+	res, err := coord.Reap(r.s, coord.ReapInput{Project: "p"}, r.fake)
+	if err != nil {
+		t.Fatalf("reap: %v", err)
+	}
+	if len(res.Closed) != 1 || !strings.Contains(res.Closed[0].Checkout, "uncommitted work") {
+		t.Fatalf("reap = %+v, want the checkout kept for its uncommitted work", res)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "wip.txt")); err != nil {
+		t.Fatalf("the work in progress is gone: %v", err)
 	}
 }
