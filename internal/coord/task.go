@@ -5,13 +5,17 @@
 package coord
 
 import (
+	"bufio"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -33,21 +37,36 @@ const (
 	maxNote    = 2000
 	maxDigest  = 200
 	maxCommand = 500
+	// maxSpecBytes bounds the read that finds a document's lock marker. The marker
+	// is written at the top of a locked document, so a file whose first 64 KiB
+	// carry none is not one fs will accept.
+	maxSpecBytes = 1 << 16
+	maxACs       = 40
+	maxAC        = 200
 )
+
+// specMarker is the shape the specs lock script writes, and nothing else: a
+// commit, a date and a type, on a line of its own. A document that merely talks
+// about the marker — this repository's design page does — is not locked, so the
+// match is anchored and complete.
+var specMarker = regexp.MustCompile(`^<!-- specs:locked:[0-9a-f]+ [0-9-]+ type=[a-z-]+ -->$`)
 
 // Task is one unit of work: the row's identity plus the fields the row carries.
 // Session and Round are derived — who holds it now — and are empty on a task
 // nobody holds.
 type Task struct {
-	Tid         string   `json:"task"`
-	Kind        string   `json:"kind"`
-	Goal        string   `json:"goal"`
-	Checks      []string `json:"checks"`
-	ProjectPath string   `json:"project_path,omitempty"`
-	ParentDev   string   `json:"parent_dev,omitempty"`
-	GoalHash    string   `json:"goal_hash"`
-	Session     string   `json:"session,omitempty"`
-	Round       int      `json:"round,omitempty"`
+	Tid          string   `json:"task"`
+	Kind         string   `json:"kind"`
+	Goal         string   `json:"goal"`
+	Checks       []string `json:"checks"`
+	Spec         string   `json:"spec,omitempty"`
+	AC           []string `json:"ac,omitempty"`
+	NoSpecReason string   `json:"no_spec_reason,omitempty"`
+	ProjectPath  string   `json:"project_path,omitempty"`
+	ParentDev    string   `json:"parent_dev,omitempty"`
+	GoalHash     string   `json:"goal_hash"`
+	Session      string   `json:"session,omitempty"`
+	Round        int      `json:"round,omitempty"`
 
 	rowID int64
 	at    time.Time
@@ -56,11 +75,14 @@ type Task struct {
 
 // taskExtra is a task row's extra: the four fields the design names, no more.
 type taskExtra struct {
-	Goal        string   `json:"goal"`
-	Checks      []string `json:"checks"`
-	ProjectPath string   `json:"project_path,omitempty"`
-	ParentDev   string   `json:"parent_dev,omitempty"`
-	GoalHash    string   `json:"goal_hash"`
+	Goal         string   `json:"goal"`
+	Checks       []string `json:"checks"`
+	Spec         string   `json:"spec,omitempty"`
+	AC           []string `json:"ac,omitempty"`
+	NoSpecReason string   `json:"no_spec_reason,omitempty"`
+	ProjectPath  string   `json:"project_path,omitempty"`
+	ParentDev    string   `json:"parent_dev,omitempty"`
+	GoalHash     string   `json:"goal_hash"`
 }
 
 // AddInput is a user's new task. The user owns intent: goal, project scope,
@@ -71,6 +93,12 @@ type AddInput struct {
 	Checks   []string
 	Path     string
 	ReviewOf string
+	// Spec is the locked document the task implements and AC the criteria it
+	// covers; NoSpec is the reason no document governs the change. A task names
+	// the document and the reason never both, and names one of the two always.
+	Spec   string
+	AC     []string
+	NoSpec string
 }
 
 // Add stores one task row and returns it.
@@ -131,6 +159,11 @@ func Add(s *memory.Store, in AddInput) (Task, error) {
 		return Task{}, err
 	}
 
+	spec, acs, noSpec, err := standardOf(in, parent)
+	if err != nil {
+		return Task{}, err
+	}
+
 	checks, err := cleanChecks(in.Checks)
 	if err != nil {
 		return Task{}, err
@@ -143,20 +176,24 @@ func Add(s *memory.Store, in AddInput) (Task, error) {
 	}
 
 	task := Task{
-		Tid:         newTid(),
-		Kind:        KindDev,
-		Goal:        goal,
-		Checks:      checks,
-		ProjectPath: path,
-		ParentDev:   parent.Tid,
-		GoalHash:    hash(goal),
+		Tid:          newTid(),
+		Kind:         KindDev,
+		Goal:         goal,
+		Checks:       checks,
+		Spec:         spec,
+		AC:           acs,
+		NoSpecReason: noSpec,
+		ProjectPath:  path,
+		ParentDev:    parent.Tid,
+		GoalHash:     hash(goal),
 	}
 	if task.ParentDev != "" {
 		task.Kind = KindReview
 	}
 	extra, err := json.Marshal(taskExtra{
-		Goal: task.Goal, Checks: task.Checks, ProjectPath: task.ProjectPath,
-		ParentDev: task.ParentDev, GoalHash: task.GoalHash,
+		Goal: task.Goal, Checks: task.Checks,
+		Spec: task.Spec, AC: task.AC, NoSpecReason: task.NoSpecReason,
+		ProjectPath: task.ProjectPath, ParentDev: task.ParentDev, GoalHash: task.GoalHash,
 	})
 	if err != nil {
 		return Task{}, err
@@ -214,16 +251,19 @@ func decodeTask(r memory.Row) (Task, error) {
 		return Task{}, fmt.Errorf("task %s: unreadable row: %w", tid, err)
 	}
 	return Task{
-		Tid:         tid,
-		Kind:        kindOf(ex.ParentDev),
-		Goal:        ex.Goal,
-		Checks:      ex.Checks,
-		ProjectPath: ex.ProjectPath,
-		ParentDev:   ex.ParentDev,
-		GoalHash:    ex.GoalHash,
-		rowID:       r.ID,
-		at:          r.Ts,
-		done:        r.Closed,
+		Tid:          tid,
+		Kind:         kindOf(ex.ParentDev),
+		Goal:         ex.Goal,
+		Checks:       ex.Checks,
+		Spec:         ex.Spec,
+		AC:           ex.AC,
+		NoSpecReason: ex.NoSpecReason,
+		ProjectPath:  ex.ProjectPath,
+		ParentDev:    ex.ParentDev,
+		GoalHash:     ex.GoalHash,
+		rowID:        r.ID,
+		at:           r.Ts,
+		done:         r.Closed,
 	}, nil
 }
 
@@ -326,4 +366,97 @@ func newTid() string {
 func hash(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
+}
+
+// standardOf answers the standard a task is written against: the locked document
+// and the criteria it covers, or the reason it implements none — exactly one of
+// the two. A review task names neither, because it inherits both from the
+// development task it reviews: the reviewer checks the standard the work was
+// commissioned against, not one it chose for itself.
+func standardOf(in AddInput, parent Task) (string, []string, string, error) {
+	if parent.Tid != "" {
+		if strings.TrimSpace(in.Spec) != "" || len(in.AC) > 0 || strings.TrimSpace(in.NoSpec) != "" {
+			return "", nil, "", fmt.Errorf("a review inherits the standard of %s: drop --spec, --ac and --none", parent.Tid)
+		}
+		return parent.Spec, parent.AC, parent.NoSpecReason, nil
+	}
+
+	spec, err := cleanSpec(in.Spec)
+	if err != nil {
+		return "", nil, "", err
+	}
+	noSpec := strings.TrimSpace(in.NoSpec)
+	if len(noSpec) > maxNote {
+		return "", nil, "", fmt.Errorf("--none is %d bytes; the cap is %d", len(noSpec), maxNote)
+	}
+	if spec != "" && noSpec != "" {
+		return "", nil, "", errors.New("a task names the document it implements or the reason it has none, never both")
+	}
+	if spec == "" && noSpec == "" {
+		return "", nil, "", errors.New("no standard: name the locked document with --spec and the criteria it covers with --ac, or say why no document governs the change with --none")
+	}
+	acs, err := cleanACs(in.AC)
+	if err != nil {
+		return "", nil, "", err
+	}
+	if noSpec != "" && len(acs) > 0 {
+		return "", nil, "", errors.New("--ac names criteria of a document; a task that records no document has none")
+	}
+	return spec, acs, noSpec, nil
+}
+
+// cleanSpec refuses a document fs cannot vouch for at write time: it must be
+// absolute, it must exist, and it must carry the lock marker the specs regime
+// writes. The marker is another regime's format and the only line of it fs reads;
+// reading it once, here, is what makes "locked" mean something at the moment a
+// task is written. It is not re-read later.
+func cleanSpec(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("document %q is relative: name the locked document absolutely, so it means the same file to every reader", path)
+	}
+	path = filepath.Clean(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("document %q cannot be read: %w", path, err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(io.LimitReader(f, maxSpecBytes))
+	for sc.Scan() {
+		if specMarker.MatchString(strings.TrimRight(sc.Text(), "\r")) {
+			return path, nil
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return "", fmt.Errorf("document %q cannot be read: %w", path, err)
+	}
+	return "", fmt.Errorf("document %q carries no specs:locked: marker: fs records a standard only when it was signed", path)
+}
+
+// cleanACs trims the criteria the task covers and refuses an entry that names
+// nothing, so a blank --ac cannot stand in for a criterion a reviewer would check.
+func cleanACs(acs []string) ([]string, error) {
+	out := make([]string, 0, len(acs))
+	seen := make(map[string]bool, len(acs))
+	for _, a := range acs {
+		a = strings.TrimSpace(a)
+		if a == "" {
+			return nil, errors.New("an acceptance criterion is empty")
+		}
+		if len(a) > maxAC {
+			return nil, fmt.Errorf("acceptance criterion %d bytes long; the cap is %d", len(a), maxAC)
+		}
+		if seen[a] {
+			return nil, fmt.Errorf("acceptance criterion %q is named twice", a)
+		}
+		seen[a] = true
+		out = append(out, a)
+	}
+	if len(out) > maxACs {
+		return nil, fmt.Errorf("%d acceptance criteria; the cap is %d", len(out), maxACs)
+	}
+	return out, nil
 }

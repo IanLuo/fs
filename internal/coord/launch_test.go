@@ -136,7 +136,8 @@ func TestDispatchRefusesWhatItMustNotStart(t *testing.T) {
 // retried and must not leave a launch record claiming it did.
 func TestDispatchRefusalLeavesNoRecord(t *testing.T) {
 	s, now := open(t)
-	task, err := coord.Add(s, coord.AddInput{Project: "p", Goal: "g", Checks: []string{"true"}, Path: t.TempDir()})
+	task, err := coord.Add(s, coord.AddInput{
+		NoSpec: noSpecFixture, Project: "p", Goal: "g", Checks: []string{"true"}, Path: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +260,8 @@ func TestDispatchAsksAReviewerForChecks(t *testing.T) {
 func TestDispatchRefusesAReviewInTheDeveloperCheckout(t *testing.T) {
 	s, _ := open(t)
 	checkout := t.TempDir()
-	dev, err := coord.Add(s, coord.AddInput{Project: "p", Goal: "g", Checks: []string{"true"}, Path: checkout})
+	dev, err := coord.Add(s, coord.AddInput{
+		NoSpec: noSpecFixture, Project: "p", Goal: "g", Checks: []string{"true"}, Path: checkout})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +378,8 @@ func TestReapClosesOnlyFinishedRounds(t *testing.T) {
 // verdict; reap ends it, so a dead round does not sit in the pane list forever.
 func TestReapClosesALapsedRound(t *testing.T) {
 	s, now := open(t)
-	task, err := coord.Add(s, coord.AddInput{Project: "p", Goal: "g", Checks: []string{"true"}, Path: t.TempDir()})
+	task, err := coord.Add(s, coord.AddInput{
+		NoSpec: noSpecFixture, Project: "p", Goal: "g", Checks: []string{"true"}, Path: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

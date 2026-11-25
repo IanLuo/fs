@@ -112,7 +112,8 @@ func TestClaimBarrierProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	task, err := coord.Add(s, coord.AddInput{Project: "p", Goal: "one task", Checks: []string{"true"}})
+	task, err := coord.Add(s, coord.AddInput{
+		NoSpec: noSpecFixture, Project: "p", Goal: "one task", Checks: []string{"true"}})
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}

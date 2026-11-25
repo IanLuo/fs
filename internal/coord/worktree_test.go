@@ -55,6 +55,7 @@ func newRepo(t *testing.T) (string, string) {
 func devTaskIn(t *testing.T, s *memory.Store, project, path string) coord.Task {
 	t.Helper()
 	task, err := coord.Add(s, coord.AddInput{
+		NoSpec:  noSpecFixture,
 		Project: project, Goal: "make the thing work",
 		Checks: []string{"go test ./..."}, Path: path,
 	})

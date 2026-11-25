@@ -1,6 +1,8 @@
 package coord_test
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 func TestAddRecordsATask(t *testing.T) {
 	s, _ := open(t)
 	task, err := coord.Add(s, coord.AddInput{
+		NoSpec:  noSpecFixture,
 		Project: "p", Goal: "ship the rebuild", Checks: []string{"go test ./...", "go vet ./..."},
 		Path: "/tmp/wt",
 	})
@@ -38,6 +41,7 @@ func TestAddRecordsATask(t *testing.T) {
 func TestAddRecordsAnAbsolutePath(t *testing.T) {
 	s, _ := open(t)
 	task, err := coord.Add(s, coord.AddInput{
+		NoSpec:  noSpecFixture,
 		Project: "p", Goal: "g", Checks: []string{"true"}, Path: ".",
 	})
 	if err != nil {
@@ -47,7 +51,8 @@ func TestAddRecordsAnAbsolutePath(t *testing.T) {
 		t.Fatalf("project_path = %q, want the absolute directory, not a dot", task.ProjectPath)
 	}
 	// No path stays no path: an empty field is not invented.
-	bare, err := coord.Add(s, coord.AddInput{Project: "p", Goal: "g2", Checks: []string{"true"}})
+	bare, err := coord.Add(s, coord.AddInput{
+		NoSpec: noSpecFixture, Project: "p", Goal: "g2", Checks: []string{"true"}})
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
@@ -66,11 +71,16 @@ func TestAddRefusesEmptyRecords(t *testing.T) {
 		in   coord.AddInput
 		want string
 	}{
-		{"no goal", coord.AddInput{Project: "p", Checks: []string{"true"}}, "no goal"},
-		{"blank goal", coord.AddInput{Project: "p", Goal: "   ", Checks: []string{"true"}}, "no goal"},
-		{"no project", coord.AddInput{Goal: "g", Checks: []string{"true"}}, "project"},
-		{"no check", coord.AddInput{Project: "p", Goal: "g"}, "no declared check"},
-		{"blank check", coord.AddInput{Project: "p", Goal: "g", Checks: []string{" "}}, "empty"},
+		{"no goal", coord.AddInput{
+			NoSpec: noSpecFixture, Project: "p", Checks: []string{"true"}}, "no goal"},
+		{"blank goal", coord.AddInput{
+			NoSpec: noSpecFixture, Project: "p", Goal: "   ", Checks: []string{"true"}}, "no goal"},
+		{"no project", coord.AddInput{
+			NoSpec: noSpecFixture, Goal: "g", Checks: []string{"true"}}, "project"},
+		{"no check", coord.AddInput{
+			NoSpec: noSpecFixture, Project: "p", Goal: "g"}, "no declared check"},
+		{"blank check", coord.AddInput{
+			NoSpec: noSpecFixture, Project: "p", Goal: "g", Checks: []string{" "}}, "empty"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -176,5 +186,180 @@ func TestAddRefusesAReviewOfClosedWork(t *testing.T) {
 	}
 	if _, err := coord.Add(s, coord.AddInput{Project: "p", Goal: "again", ReviewOf: dev.Tid}); err == nil {
 		t.Fatal("a closed development task accepted a new review; a completed task is never reopened")
+	}
+}
+
+// lockedDoc writes a document carrying the marker the specs regime writes at the
+// top of every locked page, and returns its absolute path.
+func lockedDoc(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "spec.md")
+	doc := "<!-- specs:locked:abc1234 2026-11-25 type=spec -->\n\n# Spec\n\n" + body + "\n"
+	if err := os.WriteFile(p, []byte(doc), 0o644); err != nil {
+		t.Fatalf("write document: %v", err)
+	}
+	return p
+}
+
+// TestAddRecordsTheLockedDocumentAndItsCriteria: a task carries the standard it
+// implements — the document and the criteria — in its own row, so a reviewer reads
+// what the work was commissioned against rather than asking the developer.
+func TestAddRecordsTheLockedDocumentAndItsCriteria(t *testing.T) {
+	s, _ := open(t)
+	doc := lockedDoc(t, "the rules")
+	task, err := coord.Add(s, coord.AddInput{
+		Project: "p", Goal: "g", Checks: []string{"true"},
+		Spec: doc, AC: []string{"AC1", "AC2"},
+	})
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if task.Spec != doc {
+		t.Fatalf("spec = %q, want %q", task.Spec, doc)
+	}
+	if len(task.AC) != 2 || task.AC[0] != "AC1" {
+		t.Fatalf("ac = %v, want AC1 and AC2", task.AC)
+	}
+	// The row, not just the value handed back: the standard survives the read.
+	for _, r := range rows(t, s, "p") {
+		if r.Kind != memory.KindTask {
+			continue
+		}
+		var ex struct {
+			Spec string   `json:"spec"`
+			AC   []string `json:"ac"`
+		}
+		if err := json.Unmarshal([]byte(r.Extra), &ex); err != nil {
+			t.Fatalf("row extra: %v", err)
+		}
+		if ex.Spec != doc || len(ex.AC) != 2 {
+			t.Fatalf("row carries spec=%q ac=%v, want the document and both criteria", ex.Spec, ex.AC)
+		}
+	}
+}
+
+// TestAddRecordsTheReasonForNoDocument: a change no document governs is a fact
+// worth recording, so it is written down instead of left blank.
+func TestAddRecordsTheReasonForNoDocument(t *testing.T) {
+	s, _ := open(t)
+	task, err := coord.Add(s, coord.AddInput{
+		Project: "p", Goal: "g", Checks: []string{"true"},
+		NoSpec: "a one-line typo fix; no document governs it",
+	})
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if task.Spec != "" || task.NoSpecReason == "" {
+		t.Fatalf("task = %+v, want the reason and no document", task)
+	}
+}
+
+// TestAddRefusesADocumentItCannotVouchFor: fs records a standard only when the
+// document is one it can vouch for at write time — absolute, present, and carrying
+// the marker that says someone signed it.
+func TestAddRefusesADocumentItCannotVouchFor(t *testing.T) {
+	s, _ := open(t)
+	unlocked := filepath.Join(t.TempDir(), "draft.md")
+	if err := os.WriteFile(unlocked, []byte("# draft\n\nnothing signed here\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prose := filepath.Join(t.TempDir(), "prose.md")
+	if err := os.WriteFile(prose, []byte("# notes\n\nThe lock line is <!-- specs:locked:abc1234 2026-11-25 type=spec --> and that is all.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, spec string }{
+		{"relative", "docs/spec.md"},
+		{"missing", filepath.Join(t.TempDir(), "gone.md")},
+		{"unlocked", unlocked},
+		{"a mention in prose", prose},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := coord.Add(s, coord.AddInput{Project: "p", Goal: "g", Checks: []string{"true"}, Spec: tc.spec})
+			if err == nil {
+				t.Fatalf("accepted a %s document; fs records only a locked one", tc.name)
+			}
+			if countKind(rows(t, s, "p"), memory.KindTask) != 0 {
+				t.Fatal("the refusal wrote a row")
+			}
+		})
+	}
+}
+
+// TestAddRefusesAStandardAndAReason: a task names the document or the reason it has
+// none, never both — the two answers contradict each other.
+func TestAddRefusesAStandardAndAReason(t *testing.T) {
+	s, _ := open(t)
+	doc := lockedDoc(t, "the rules")
+	_, err := coord.Add(s, coord.AddInput{
+		Project: "p", Goal: "g", Checks: []string{"true"},
+		Spec: doc, NoSpec: "no document governs this",
+	})
+	if err == nil {
+		t.Fatal("accepted a document and a reason at once")
+	}
+}
+
+// TestAddRefusesNeitherAStandardNorAReason is AC1: a task that names no standard
+// and does not say why is refused, because nothing would tell the reviewer what
+// "done" means.
+func TestAddRefusesNeitherAStandardNorAReason(t *testing.T) {
+	s, _ := open(t)
+	_, err := coord.Add(s, coord.AddInput{Project: "p", Goal: "g", Checks: []string{"true"}})
+	if err == nil {
+		t.Fatal("accepted a task with no standard and no reason")
+	}
+	if countKind(rows(t, s, "p"), memory.KindTask) != 0 {
+		t.Fatal("the refusal wrote a row")
+	}
+}
+
+// TestAddRefusesCriteriaWithoutADocument: criteria are criteria of a document, so a
+// task that records none cannot name any.
+func TestAddRefusesCriteriaWithoutADocument(t *testing.T) {
+	s, _ := open(t)
+	_, err := coord.Add(s, coord.AddInput{
+		Project: "p", Goal: "g", Checks: []string{"true"},
+		NoSpec: "no document governs this", AC: []string{"AC1"},
+	})
+	if err == nil {
+		t.Fatal("accepted criteria for a task with no document")
+	}
+}
+
+// TestAReviewInheritsTheStandard: the reviewer checks the standard the work was
+// commissioned against, so the review carries the development task's document and
+// criteria whether or not anyone remembers to pass them again.
+func TestAReviewInheritsTheStandard(t *testing.T) {
+	s, _ := open(t)
+	doc := lockedDoc(t, "the rules")
+	dev, err := coord.Add(s, coord.AddInput{
+		Project: "p", Goal: "g", Checks: []string{"true"}, Spec: doc, AC: []string{"AC1"},
+	})
+	if err != nil {
+		t.Fatalf("add dev: %v", err)
+	}
+	review, err := coord.Add(s, coord.AddInput{Project: "p", Goal: "review", ReviewOf: dev.Tid})
+	if err != nil {
+		t.Fatalf("add review: %v", err)
+	}
+	if review.Spec != doc || len(review.AC) != 1 || review.AC[0] != "AC1" {
+		t.Fatalf("review standard = %q/%v, want the development task's", review.Spec, review.AC)
+	}
+}
+
+// TestAReviewNamesNoStandardOfItsOwn: a review that names its own document would
+// let a reviewer choose the standard it is judged by.
+func TestAReviewNamesNoStandardOfItsOwn(t *testing.T) {
+	s, _ := open(t)
+	dev := add(t, s, "p")
+	doc := lockedDoc(t, "the rules")
+	for _, in := range []coord.AddInput{
+		{Project: "p", Goal: "r", ReviewOf: dev.Tid, Spec: doc},
+		{Project: "p", Goal: "r", ReviewOf: dev.Tid, NoSpec: "no document governs this"},
+		{Project: "p", Goal: "r", ReviewOf: dev.Tid, AC: []string{"AC1"}},
+	} {
+		if _, err := coord.Add(s, in); err == nil {
+			t.Fatalf("a review accepted a standard of its own: %+v", in)
+		}
 	}
 }

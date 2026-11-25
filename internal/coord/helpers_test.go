@@ -35,6 +35,7 @@ func beforeSlots(now *time.Time) { *now = time.Date(2026, 10, 31, 12, 0, 0, 0, t
 func add(t *testing.T, s *memory.Store, project string) coord.Task {
 	t.Helper()
 	task, err := coord.Add(s, coord.AddInput{
+		NoSpec:  noSpecFixture,
 		Project: project,
 		Goal:    "make the thing work",
 		Checks:  []string{"go test ./..."},
@@ -142,3 +143,7 @@ func slotPass(t *testing.T, s *memory.Store, project, session, task, digest stri
 // fixtureDigest is the tree the test rounds develop and review. One value, so a
 // pass and a dev-done agree unless a test deliberately makes them differ.
 const fixtureDigest = "abc1234"
+
+// noSpecFixture is the reason the tests that are not about the standard record for
+// a task no locked document governs: AC1 refuses a task that names neither.
+const noSpecFixture = "fixture: no locked document governs this change"

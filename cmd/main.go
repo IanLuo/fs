@@ -30,11 +30,15 @@ import (
 // blocks, so a flag cannot be described in one place and forgotten in the other.
 var helpBlocks = []struct{ name, block string }{
 	{"add", `  fs add    --project P --goal G --check C [--check C]... [--path DIR]
-            [--review-of TID]        Record a task. A review task names the
-                                     development task it reviews and runs that
-                                     task's declared checks. One open review
-                                     per development task, until it has a
-                                     verdict.`},
+            (--spec DOC [--ac AC]... | --none WHY) [--review-of TID]
+                                     Record a task. A task names the locked
+                                     document it implements and the criteria it
+                                     covers, or says why no document governs
+                                     the change. A review task names none of
+                                     the three: it inherits them from the
+                                     development task it reviews. One open
+                                     review per development task, until it has
+                                     a verdict.`},
 	{"claim", `  fs claim  --project P --session S [--task TID]
                                      Bind this session to one task and hold it.
                                      Without --task, the oldest eligible task.`},
@@ -211,8 +215,12 @@ func addCmd(args []string) (any, error) {
 	goal := fs.String("goal", "", "what the task is for")
 	path := fs.String("path", "", "the worktree the task runs in, if it has one")
 	reviewOf := fs.String("review-of", "", "the development task this review reviews")
+	spec := fs.String("spec", "", "the locked document this task implements; absolute, and carrying a specs:locked: marker")
+	none := fs.String("none", "", "why no locked document governs this change")
 	var checks repeated
 	fs.Var(&checks, "check", "a command a reviewer must run to complete the task; repeatable")
+	var acs repeated
+	fs.Var(&acs, "ac", "an acceptance criterion of the document this task covers; repeatable")
 	if err := parse(fs, args); err != nil {
 		return nil, err
 	}
@@ -225,6 +233,7 @@ func addCmd(args []string) (any, error) {
 
 	return coord.Add(s, coord.AddInput{
 		Project: *project, Goal: *goal, Checks: checks, Path: *path, ReviewOf: *reviewOf,
+		Spec: *spec, AC: acs, NoSpec: *none,
 	})
 }
 

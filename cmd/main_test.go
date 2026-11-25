@@ -143,7 +143,7 @@ func TestHelpExitsZero(t *testing.T) {
 // help. The flag set decides what is a flag, not a scan of the arguments.
 func TestHelpFlagIsNotStolenFromAValue(t *testing.T) {
 	scratch(t)
-	add := mustOK(t, "add", "--project", "p", "--goal", "-h", "--check", "true")
+	add := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "-h", "--check", "true")
 	if add["goal"] != "-h" {
 		t.Fatalf("goal = %v, want -h: %v", add["goal"], add)
 	}
@@ -153,7 +153,7 @@ func TestHelpFlagIsNotStolenFromAValue(t *testing.T) {
 // no JSON, no second read — while the default stays the envelope a script parses.
 func TestStatusTableIsForHumans(t *testing.T) {
 	scratch(t)
-	tid, _ := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "go test ./...")["task"].(string)
+	tid, _ := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "go test ./...")["task"].(string)
 	mustOK(t, "claim", "--project", "p", "--session", "s-1", "--task", tid)
 	mustOK(t, "report", "--project", "p", "--session", "s-1", "--task", tid, "--state", "progress")
 
@@ -374,10 +374,10 @@ func TestUsageExitsTwo(t *testing.T) {
 func TestRefusalsExitOne(t *testing.T) {
 	scratch(t)
 	cases := [][]string{
-		{"add", "--project", "p", "--goal", "", "--check", "true"}, // no goal
-		{"add", "--project", "", "--goal", "g", "--check", "true"}, // no scope
-		{"add", "--project", "p", "--goal", "g"},                   // no declared check
-		{"claim", "--project", "p"},                                // no session identity
+		{"add", "--project", "p", "--goal", "", "--check", "true"},                          // no goal
+		{"add", "--project", "", "--goal", "g", "--check", "true", "--none", noSpecFixture}, // no scope
+		{"add", "--project", "p", "--goal", "g", "--none", noSpecFixture},                   // no declared check
+		{"claim", "--project", "p"},                                                         // no session identity
 		{"report", "--project", "p", "--session", "s", "--task", "t-1", "--state", "invented"},
 		{"report", "--project", "p", "--session", "s", "--task", "t-1", "--state", "pass", "--command", "true"}, // no exit
 		{"done", "--project", "p", "--session", "s", "--task", "t-1"},
@@ -404,7 +404,7 @@ func TestRefusalsExitOne(t *testing.T) {
 func TestFiveVerbsEndToOneCompletion(t *testing.T) {
 	scratch(t)
 
-	add := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "go test ./...")
+	add := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "go test ./...")
 	dev, _ := add["task"].(string)
 	if dev == "" {
 		t.Fatalf("add returned no task id: %v", add)
@@ -500,7 +500,7 @@ func TestFiveVerbsEndToOneCompletion(t *testing.T) {
 // the gate reads.
 func TestReportDefaultsTheRoleFromTheTask(t *testing.T) {
 	scratch(t)
-	add := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true")
+	add := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")
 	dev, _ := add["task"].(string)
 	review := mustOK(t, "add", "--project", "p", "--goal", "review "+dev, "--review-of", dev)
 	rev, _ := review["task"].(string)
@@ -528,7 +528,7 @@ func TestReportDefaultsTheRoleFromTheTask(t *testing.T) {
 // instead of invisible, and the round still closes.
 func TestSpecSlotNoneThroughTheCLI(t *testing.T) {
 	scratch(t)
-	add := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true")
+	add := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")
 	dev, _ := add["task"].(string)
 	review := mustOK(t, "add", "--project", "p", "--goal", "review "+dev, "--review-of", dev)
 	rev, _ := review["task"].(string)
@@ -586,7 +586,7 @@ func TestReportHelpDescribesTheSlot(t *testing.T) {
 func TestDoneSignsFromItsWorkingDirectory(t *testing.T) {
 	scratch(t)
 	checkout := t.TempDir()
-	add := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true", "--path", checkout)
+	add := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true", "--path", checkout)
 	dev, _ := add["task"].(string)
 	review := mustOK(t, "add", "--project", "p", "--goal", "review "+dev, "--review-of", dev)
 	rev, _ := review["task"].(string)
@@ -660,7 +660,7 @@ func TestStorePathComesFromTheEnvironment(t *testing.T) {
 	t.Setenv("MEMSTORE_DB", db)
 	t.Setenv("HOME", t.TempDir())
 
-	mustOK(t, "add", "--project", "p", "--goal", "g", "--check", "true")
+	mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "g", "--check", "true")
 	if _, err := os.Stat(db); err != nil {
 		t.Fatalf("the named store was not created: %v", err)
 	}
@@ -693,7 +693,7 @@ func TestStatusShowsTheProcessViewFromTheLauncher(t *testing.T) {
 	scratch(t)
 	stub := launcher.(*stubLauncher)
 
-	tid := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
+	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 	mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--no-wait")
 
 	var stdout, stderr bytes.Buffer
@@ -735,7 +735,7 @@ func TestStatusShowsTheProcessViewFromTheLauncher(t *testing.T) {
 func TestPathMovesTheProjectWithoutTouchingATask(t *testing.T) {
 	scratch(t)
 	old, moved := t.TempDir(), t.TempDir()
-	tid := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true", "--path", old)["task"].(string)
+	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true", "--path", old)["task"].(string)
 
 	bound := mustOK(t, "path", "--project", "p", "--path", moved)
 	if bound["project"] != "p" || bound["path"] != moved {
@@ -771,7 +771,7 @@ func TestDispatchRefusesADeadPathThroughTheCLI(t *testing.T) {
 	scratch(t)
 	stub := launcher.(*stubLauncher)
 	dead := filepath.Join(t.TempDir(), "gone")
-	tid := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true", "--path", dead)["task"].(string)
+	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true", "--path", dead)["task"].(string)
 
 	code, env := invoke(t, "dispatch", "--project", "p", "--task", tid)
 	if code != 1 {
@@ -882,7 +882,7 @@ func latestLaunchCaller(t *testing.T, tid string) (string, bool) {
 // finished round can be addressed instead of broadcast.
 func TestDispatchRecordsTheCallerPane(t *testing.T) {
 	scratch(t)
-	tid := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
+	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 
 	data := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(),
 		"--no-wait", "--caller-pane", "w1:caller")
@@ -901,14 +901,14 @@ func TestDispatchCallerPaneComesFromTheFlagOrTheHarness(t *testing.T) {
 	scratch(t)
 	t.Setenv("HERDR_PANE_ID", "w9:harness")
 
-	flagTid := mustOK(t, "add", "--project", "p", "--goal", "flag wins", "--check", "true")["task"].(string)
+	flagTid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "flag wins", "--check", "true")["task"].(string)
 	data := mustOK(t, "dispatch", "--project", "p", "--task", flagTid, "--dir", t.TempDir(),
 		"--no-wait", "--caller-pane", "w1:typed")
 	if got := data["caller_pane"]; got != "w1:typed" {
 		t.Errorf("with both, caller_pane = %v, want the flag w1:typed", got)
 	}
 
-	envTid := mustOK(t, "add", "--project", "p", "--goal", "env wins", "--check", "true")["task"].(string)
+	envTid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "env wins", "--check", "true")["task"].(string)
 	data = mustOK(t, "dispatch", "--project", "p", "--task", envTid, "--dir", t.TempDir(), "--no-wait")
 	if got := data["caller_pane"]; got != "w9:harness" {
 		t.Errorf("without the flag, caller_pane = %v, want $HERDR_PANE_ID w9:harness", got)
@@ -923,7 +923,7 @@ func TestDispatchCallerPaneComesFromTheFlagOrTheHarness(t *testing.T) {
 func TestDispatchWithoutACallerInventsNone(t *testing.T) {
 	scratch(t)
 	t.Setenv("HERDR_PANE_ID", "")
-	tid := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
+	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 
 	data := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--no-wait")
 	if got, ok := data["caller_pane"]; ok {
@@ -941,9 +941,9 @@ func TestStatusCarriesTheCallerPane(t *testing.T) {
 	scratch(t)
 	t.Setenv("HERDR_PANE_ID", "")
 
-	tid := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
+	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 	mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--no-wait", "--caller-pane", "w1:caller")
-	hand := mustOK(t, "add", "--project", "p", "--goal", "never launched", "--check", "true")["task"].(string)
+	hand := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "never launched", "--check", "true")["task"].(string)
 
 	data := mustOK(t, "status", "--project", "p")
 	projects := data["projects"].([]any)
@@ -969,7 +969,7 @@ func TestStatusCarriesTheCallerPane(t *testing.T) {
 func TestDispatchRefusesAnAgentThatNeverTakesThePrompt(t *testing.T) {
 	scratch(t)
 	stub := launcher.(*stubLauncher)
-	tid := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
+	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 
 	code, env := invoke(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(),
 		"--wait-seconds", "1", "--caller-pane", "w1:waiting")
@@ -1007,7 +1007,7 @@ func TestDispatchRefusesAnAgentThatNeverTakesThePrompt(t *testing.T) {
 func TestDispatchWaitsForTheClaimingAgent(t *testing.T) {
 	scratch(t)
 	stub := launcher.(*stubLauncher)
-	tid := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
+	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 
 	stub.onStart = func(spec coord.LaunchSpec) {
 		sid := promptSession(t, spec.Prompt)
@@ -1026,7 +1026,7 @@ func TestDispatchWaitsForTheClaimingAgent(t *testing.T) {
 // output says the launch was not confirmed.
 func TestDispatchNoWaitReturnsUnconfirmed(t *testing.T) {
 	scratch(t)
-	tid := mustOK(t, "add", "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
+	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 
 	begin := time.Now()
 	data := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--no-wait")
@@ -1040,3 +1040,8 @@ func TestDispatchNoWaitReturnsUnconfirmed(t *testing.T) {
 		t.Errorf("launch outcome = %q, want %q", got, coord.OutcomeStarted)
 	}
 }
+
+// noSpecFixture is the reason the command tests record for a task no locked
+// document governs: `fs add` refuses a task that names neither a document nor a
+// reason, and these tests are not about the standard.
+const noSpecFixture = "test: no locked document governs this"

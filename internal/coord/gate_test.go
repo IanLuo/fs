@@ -210,6 +210,7 @@ func TestDoneRefusesTheDevelopersCheckout(t *testing.T) {
 	checkout := t.TempDir()   // where the developer worked
 	reviewTree := t.TempDir() // the reviewer's own directory
 	dev, err := coord.Add(s, coord.AddInput{
+		NoSpec:  noSpecFixture,
 		Project: "p", Goal: "work", Checks: []string{"go test ./..."}, Path: checkout,
 	})
 	if err != nil {
@@ -557,6 +558,7 @@ func TestReviewFailIsStillAVerdict(t *testing.T) {
 func TestDoneRefusesAPartialCheckSet(t *testing.T) {
 	s, _ := open(t)
 	dev, err := coord.Add(s, coord.AddInput{
+		NoSpec:  noSpecFixture,
 		Project: "p", Goal: "two checks", Checks: []string{"go test ./...", "go vet ./..."},
 	})
 	if err != nil {
@@ -635,7 +637,8 @@ func TestDonePassesOnAPassingIndependentCheckSet(t *testing.T) {
 // re-ran it reports the rerun, not the first failure.
 func TestDoneRerunsTheNewestResult(t *testing.T) {
 	s, _ := open(t)
-	dev, err := coord.Add(s, coord.AddInput{Project: "p", Goal: "rerun", Checks: []string{"flake"}})
+	dev, err := coord.Add(s, coord.AddInput{
+		NoSpec: noSpecFixture, Project: "p", Goal: "rerun", Checks: []string{"flake"}})
 	if err != nil {
 		t.Fatal(err)
 	}

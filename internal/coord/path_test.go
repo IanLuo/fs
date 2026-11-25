@@ -69,6 +69,7 @@ func TestDispatchFollowsTheNewestBinding(t *testing.T) {
 	s, now := open(t)
 	old, moved := t.TempDir(), t.TempDir()
 	task, err := coord.Add(s, coord.AddInput{
+		NoSpec:  noSpecFixture,
 		Project: "p", Goal: "g", Checks: []string{"true"}, Path: old,
 	})
 	if err != nil {
@@ -127,6 +128,7 @@ func TestDispatchOrderIsFlagThenBindingThenTask(t *testing.T) {
 	taskDir, binding, oneOff := t.TempDir(), t.TempDir(), t.TempDir()
 
 	byTask, err := coord.Add(s, coord.AddInput{
+		NoSpec:  noSpecFixture,
 		Project: "p", Goal: "g", Checks: []string{"true"}, Path: taskDir,
 	})
 	if err != nil {
@@ -162,6 +164,7 @@ func TestDispatchRefusesADeadPathBeforeStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err := coord.Add(s, coord.AddInput{
+		NoSpec:  noSpecFixture,
 		Project: "p", Goal: "g", Checks: []string{"true"}, Path: dead,
 	})
 	if err != nil {
@@ -211,6 +214,7 @@ func TestDispatchDoesNotFallThroughADeadBinding(t *testing.T) {
 	s, _ := open(t)
 	taskDir := t.TempDir()
 	task, err := coord.Add(s, coord.AddInput{
+		NoSpec:  noSpecFixture,
 		Project: "p", Goal: "g", Checks: []string{"true"}, Path: taskDir,
 	})
 	if err != nil {
