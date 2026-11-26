@@ -213,7 +213,7 @@ func Done(s *memory.Store, in DoneInput) (DoneResult, error) {
 		slotsFailed  []string
 	)
 	if !review.at.Before(slotCutoff) && devDigest != "" {
-		slotPassed, slotsMissing, slotsFailed = slotsAt(events, in.Session, devDigest)
+		slotPassed, slotsMissing, slotsFailed = slotsAt(events, in.Session, devDigest, review)
 	}
 	refused := refusal{
 		missing: missing, failed: failed, digestWhy: digestReason,
@@ -433,7 +433,7 @@ func (r refusal) reason() string {
 // slotsAt answers the three review questions from this reviewer's newest record of
 // each, at the tree the developer finished. A newer record is the current truth,
 // so a question asked twice is answered by the second answer.
-func slotsAt(events []Evidence, sid, tree string) (passed []SlotResult, missing, failed []string) {
+func slotsAt(events []Evidence, sid, tree string, task Task) (passed []SlotResult, missing, failed []string) {
 	for _, slot := range reviewSlots {
 		ev, ok := newestSlot(events, sid, slot)
 		switch {
@@ -442,8 +442,19 @@ func slotsAt(events []Evidence, sid, tree string) (passed []SlotResult, missing,
 		case ev.Digest != tree:
 			missing = append(missing, fmt.Sprintf("%s (recorded for %s, not %s)", slot, ev.Digest, tree))
 		case ev.State == stateNone && slot == slotSpec:
+			// --none is an answer only where no document governs the change. The gate
+			// asks the task, not the row, so an answer written by a build that did not
+			// check cannot close a governed review.
+			if task.Spec != "" {
+				missing = append(missing, fmt.Sprintf("spec (recorded --none, but %s names a locked document)", task.Tid))
+				continue
+			}
 			passed = append(passed, SlotResult{Slot: slot, Verdict: stateNone, Note: ev.Note})
 		case ev.State == "pass":
+			if slot == slotSpec && task.NoSpecReason != "" {
+				missing = append(missing, fmt.Sprintf("spec (recorded pass, but %s records no governing document: answer --none '<why>')", task.Tid))
+				continue
+			}
 			passed = append(passed, SlotResult{Slot: slot, Verdict: ev.State, Command: ev.Command, Exit: ev.Exit, Note: ev.Note})
 		case ev.State == "fail":
 			failed = append(failed, slotFail(slot, ev))

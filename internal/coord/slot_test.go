@@ -49,9 +49,14 @@ func TestDoneClosesOnThreeAnswers(t *testing.T) {
 	if len(result.Slots) != 3 {
 		t.Fatalf("slots = %+v, want one answer per question", result.Slots)
 	}
-	for i, want := range []string{"spec", "tests", "regression"} {
-		if result.Slots[i].Slot != want || result.Slots[i].Verdict != "pass" || result.Slots[i].Command != "check "+want {
-			t.Fatalf("slots[%d] = %+v, want %s passed by its own command", i, result.Slots[i], want)
+	// The fixture records no governing document, so the spec question is answered
+	// by that gap; the other two are answered by the commands that ran.
+	if got := result.Slots[0]; got.Slot != "spec" || got.Verdict != "none" || got.Note != noSpecFixture {
+		t.Fatalf("slots[0] = %+v, want the spec gap recorded as the answer", got)
+	}
+	for i, want := range []string{"tests", "regression"} {
+		if got := result.Slots[i+1]; got.Slot != want || got.Verdict != "pass" || got.Command != "check "+want {
+			t.Fatalf("slots[%d] = %+v, want %s passed by its own command", i+1, got, want)
 		}
 	}
 
@@ -157,12 +162,14 @@ func TestAnswersAtAnotherTreeDoNotAnswer(t *testing.T) {
 func TestAFailedAnswerIsNamed(t *testing.T) {
 	s, _, review := reviewFixture(t)
 	runCheck(t, s, "p", "s-rev", review.Tid, "go test ./...", 0)
-	for _, slot := range []string{"spec", "tests"} {
-		report(t, s, coord.ReportInput{
-			Project: "p", Session: "s-rev", Task: review.Tid, Role: "review",
-			State: "pass", Slot: slot, Command: "check " + slot, Exit: exit(0), Digest: fixtureDigest,
-		})
-	}
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: "s-rev", Task: review.Tid, Role: "review",
+		Slot: "spec", None: noSpecFixture, Digest: fixtureDigest,
+	})
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: "s-rev", Task: review.Tid, Role: "review",
+		State: "pass", Slot: "tests", Command: "check tests", Exit: exit(0), Digest: fixtureDigest,
+	})
 	report(t, s, coord.ReportInput{
 		Project: "p", Session: "s-rev", Task: review.Tid, Role: "review",
 		State: "fail", Slot: "regression", Command: "go test -race ./...", Exit: exit(1),

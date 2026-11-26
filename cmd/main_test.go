@@ -678,9 +678,15 @@ func mustOK(t *testing.T, args ...string) map[string]any {
 
 // slotPass records the three review questions as passed through the CLI: the
 // answers a close under the current rule needs.
+// slotPass answers the three review questions. The fixtures record no governing
+// document, so the spec question is answered by the recorded gap — a verdict there
+// is refused, because a task cannot be judged against a standard it said it had
+// none of.
 func slotPass(t *testing.T, project, session, task, digest string) {
 	t.Helper()
-	for _, slot := range []string{"spec", "tests", "regression"} {
+	mustOK(t, "report", "--project", project, "--session", session, "--task", task,
+		"--role", "review", "--slot", "spec", "--none", noSpecFixture, "--digest", digest)
+	for _, slot := range []string{"tests", "regression"} {
 		mustOK(t, "report", "--project", project, "--session", session, "--task", task,
 			"--slot", slot, "--state", "pass", "--command", "check "+slot, "--exit", "0", "--digest", digest)
 	}

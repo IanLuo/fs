@@ -338,6 +338,9 @@ func Report(s *memory.Store, in ReportInput) (Evidence, error) {
 	if in.Slot != "" && task.Kind == KindDev {
 		return Evidence{}, fmt.Errorf("%s is development work: a slot is a review question — record it on the review task", task.Tid)
 	}
+	if err := slotMatchesTheStandard(task, in); err != nil {
+		return Evidence{}, err
+	}
 	// The role follows the task when the caller named none: a hand-run reviewer that
 	// omits --role still records a verdict the gate can read. A role the caller named
 	// is respected, because the harness's runtime observations name themselves.
@@ -388,6 +391,24 @@ func Report(s *memory.Store, in ReportInput) (Evidence, error) {
 		Digest: in.Digest, Note: in.Note, Session: in.Session, At: &at, Round: round,
 		Slot: in.Slot,
 	}, nil
+}
+
+// slotMatchesTheStandard refuses an answer the task's own standard rules out: a
+// task that named a document cannot record that none governs it, and a task that
+// recorded no document cannot answer the spec question with a verdict. Whether a
+// spec governs the change is a fact the task carries, so the task decides it, not
+// the reviewer's judgement about it — otherwise the standard a task was
+// commissioned against can be answered away, and the gate would call that passed.
+// A task written before the standard existed carries neither field, so neither
+// refusal fires for it: the rule binds the answers of a task that named one.
+func slotMatchesTheStandard(task Task, in ReportInput) error {
+	switch {
+	case in.None != "" && task.Spec != "":
+		return fmt.Errorf("%s names a locked document (%s): answer the spec slot with --state pass or --state fail against it, not --none", task.Tid, task.Spec)
+	case in.Slot == slotSpec && in.State != stateNone && task.NoSpecReason != "":
+		return fmt.Errorf("%s records no governing document (%s): answer the spec slot with --none '<why>', not --state %s", task.Tid, task.NoSpecReason, in.State)
+	}
+	return nil
 }
 
 // validateSlot checks the one flag combination that turns a report into a review

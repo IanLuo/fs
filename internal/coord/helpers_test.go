@@ -130,9 +130,17 @@ func devDone(t *testing.T, s *memory.Store, project, session, task string) {
 
 // slotPass records the three review questions as passed at a tree: the answers a
 // close under the current rule needs, from the reviewer that ran them.
+// slotPass answers the three review questions. The fixtures record no governing
+// document, so the spec question is answered by the recorded gap: a verdict there
+// is refused, because a task cannot be judged against a standard it said it had
+// none of.
 func slotPass(t *testing.T, s *memory.Store, project, session, task, digest string) {
 	t.Helper()
-	for _, slot := range []string{"spec", "tests", "regression"} {
+	report(t, s, coord.ReportInput{
+		Project: project, Session: session, Task: task, Role: "review",
+		Slot: "spec", None: noSpecFixture, Digest: digest,
+	})
+	for _, slot := range []string{"tests", "regression"} {
 		report(t, s, coord.ReportInput{
 			Project: project, Session: session, Task: task, Role: "review",
 			State: "pass", Slot: slot, Command: "check " + slot, Exit: exit(0), Digest: digest,
