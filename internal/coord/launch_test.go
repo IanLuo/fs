@@ -674,3 +674,59 @@ func TestReapDoesNotReadACompletionRefusalAsAVerdict(t *testing.T) {
 	}
 	assertOpen(t, s, review.Tid)
 }
+
+// TestDispatchPromptCarriesTheStandard: the design puts the task's standard in the
+// prompt — the document and the criteria it covers, or the reason none governs the
+// change — because a reviewer that has to ask the developer what the work was
+// commissioned against is not independent. A review task inherits both, so the
+// reviewer reads the same lines the developer did.
+func TestDispatchPromptCarriesTheStandard(t *testing.T) {
+	s, _ := open(t)
+	doc := lockedDoc(t, "the rules")
+	dev, err := coord.Add(s, coord.AddInput{
+		Project: "p", Goal: "g", Checks: []string{"true"},
+		Spec: doc, AC: []string{"AC1: the parser refuses empty input", "AC2: a lapse reads unknown"},
+	})
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	fake := &fakeLauncher{}
+	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: dev.Tid, Dir: t.TempDir()}, fake); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	devPrompt := fake.started[0].Prompt
+	for _, want := range []string{doc, "AC1: the parser refuses empty input", "AC2: a lapse reads unknown"} {
+		if !strings.Contains(devPrompt, want) {
+			t.Errorf("development prompt does not carry %q:\n%s", want, devPrompt)
+		}
+	}
+
+	// The review inherits the standard and the prompt says how the spec slot is
+	// answered against it.
+	claim(t, s, "p", "s-dev", dev.Tid)
+	review := addReview(t, s, "p", dev.Tid)
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done",
+		Digest: "abc1234", Note: "ready",
+	})
+	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+		t.Fatalf("dispatch the review: %v", err)
+	}
+	revPrompt := fake.started[1].Prompt
+	if !strings.Contains(revPrompt, doc) || !strings.Contains(revPrompt, "AC2: a lapse reads unknown") {
+		t.Errorf("review prompt does not carry the inherited standard:\n%s", revPrompt)
+	}
+	if !strings.Contains(revPrompt, "Answer the spec slot against that document") {
+		t.Errorf("review prompt does not say how the spec slot is answered:\n%s", revPrompt)
+	}
+
+	// A task with no governing document says so, in the same place, so a reviewer
+	// does not go looking for one.
+	bare := add(t, s, "q")
+	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "q", Task: bare.Tid, Dir: t.TempDir()}, fake); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	if barePrompt := fake.started[2].Prompt; !strings.Contains(barePrompt, noSpecFixture) {
+		t.Errorf("prompt does not carry the reason no document governs the change:\n%s", barePrompt)
+	}
+}

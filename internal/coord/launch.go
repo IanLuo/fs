@@ -369,6 +369,41 @@ func dispatchName(tid string, now time.Time) string {
 // dispatchPrompt is what the agent is told. It carries everything the agent needs
 // and nothing it should inherit: the identity to claim as, the checks to run, the
 // commands to record them with, and where the round ends.
+// standardLines states the standard the task carries: the locked document it
+// implements and the criteria it covers, or the reason none governs the change.
+// The design puts it in the prompt because the reviewer checks the standard the
+// work was commissioned against, not the one it would have chosen — and a review
+// task inherits both, so this reads the same for either role.
+func standardLines(task Task) string {
+	var b strings.Builder
+	switch {
+	case task.Spec != "":
+		b.WriteString("The document this work implements is " + task.Spec + ".\n")
+		if len(task.AC) == 0 {
+			b.WriteString("It records no criteria of its own: the whole document is the standard.\n")
+		} else {
+			b.WriteString("The criteria it covers:\n")
+			for _, ac := range task.AC {
+				b.WriteString("   - " + ac + "\n")
+			}
+		}
+		if task.Kind == "review" {
+			b.WriteString("Answer the spec slot against that document and those criteria, not against what the developer wrote.\n")
+		} else {
+			b.WriteString("Read it before you start: it is the contract the review is run against.\n")
+		}
+	case task.NoSpecReason != "":
+		b.WriteString("No locked document governs this change: " + task.NoSpecReason + "\n")
+		if task.Kind == "review" {
+			b.WriteString("So the spec slot is answered --slot spec --none '<why>', at the commit under review.\n")
+		} else {
+			b.WriteString("So the review's spec slot is answered --none on that basis. Do not invent a document for it.\n")
+		}
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
 func dispatchPrompt(task Task, project, sid, dir string, path string) string {
 	var b strings.Builder
 	if path != "" {
@@ -376,6 +411,7 @@ func dispatchPrompt(task Task, project, sid, dir string, path string) string {
 		b.WriteString("(A new pane inherits the launcher's environment, not the caller's, so without it you would claim in a different store.)\n\n")
 	}
 	b.WriteString("You are working in fs project " + project + ", in " + dir + ", as session " + sid + ".\n\n")
+	b.WriteString(standardLines(task))
 	b.WriteString("1. Claim your task: fs claim --project " + project + " --session " + sid + " --task " + task.Tid + "\n")
 	if task.Kind == "review" {
 		b.WriteString("You are the independent reviewer: you did not write this code and you do not have its author's context. Do not trust the task text; run the checks and decide.\n\n")
