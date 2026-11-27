@@ -77,7 +77,7 @@ func TestDispatchStartsOneAgentAndRecordsIt(t *testing.T) {
 	task := add(t, s, "p")
 	fake := &fakeLauncher{}
 
-	got, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid, Kind: "pi", Dir: t.TempDir()}, fake)
+	got, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Kind: "pi", Dir: t.TempDir()}, fake)
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
@@ -120,14 +120,14 @@ func TestDispatchRefusesWhatItMustNotStart(t *testing.T) {
 	task := add(t, s, "p")
 	claim(t, s, "p", "s-1", task.Tid)
 
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid}, &fakeLauncher{}); err == nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid}, &fakeLauncher{}); err == nil {
 		t.Error("dispatched a task that is already held")
 	} else if !strings.Contains(err.Error(), "already being worked on") {
 		t.Errorf("refusal = %v, want the holder named", err)
 	}
 
 	other := add(t, s, "p")
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: other.Tid}, &fakeLauncher{}); err == nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: other.Tid}, &fakeLauncher{}); err == nil {
 		t.Error("dispatched a task that records no path")
 	} else if !strings.Contains(err.Error(), "records no path") {
 		t.Errorf("refusal = %v, want the missing path named", err)
@@ -145,7 +145,7 @@ func TestDispatchRefusalLeavesNoRecord(t *testing.T) {
 	}
 	_ = now
 	fake := &fakeLauncher{startErr: errLauncher{}}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid}, fake); err == nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid}, fake); err == nil {
 		t.Fatal("a failing launcher was not reported")
 	}
 	if len(launchRows(t, s, "p")) != 0 {
@@ -167,7 +167,7 @@ func TestDispatchPinsTheStore(t *testing.T) {
 	s, _ := open(t)
 	task := add(t, s, "p")
 	fake := &fakeLauncher{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
 	if !strings.Contains(fake.started[0].Prompt, "export MEMSTORE_DB="+s.Path()) {
@@ -183,23 +183,23 @@ func TestDispatchRefusesASecondLaunch(t *testing.T) {
 	s, now := open(t)
 	task := add(t, s, "p")
 	fake := &fakeLauncher{}
-	first, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake)
+	first, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake)
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err == nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err == nil {
 		t.Fatal("dispatched the same task twice while the first agent is running")
 	}
 
 	// Silence is not death: a lapsed lease with a live process still refuses.
 	*now = now.Add(2 * memory.DefaultTTL)
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err == nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err == nil {
 		t.Fatal("dispatched over an agent whose lease lapsed but whose process is alive")
 	}
 
 	// A process that is gone frees the task: that is the recovery path.
 	delete(fake.status, first.Pane)
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("re-dispatch after the agent died: %v", err)
 	}
 }
@@ -211,11 +211,11 @@ func TestDispatchRefusesWhenItCannotSee(t *testing.T) {
 	s, _ := open(t)
 	task := add(t, s, "p")
 	fake := &fakeLauncher{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
 	fake.listErr = errLauncher{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err == nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err == nil {
 		t.Fatal("dispatched while the launcher was unreadable")
 	}
 	if len(fake.started) != 1 {
@@ -230,7 +230,7 @@ func TestDispatchAsksAReviewerForChecks(t *testing.T) {
 	dev := add(t, s, "p")
 	review := addReview(t, s, "p", dev.Tid)
 	fake := &fakeLauncher{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch review: %v", err)
 	}
 	prompt := fake.started[0].Prompt
@@ -270,7 +270,7 @@ func TestDispatchRefusesAReviewInTheDeveloperCheckout(t *testing.T) {
 	review := addReview(t, s, "p", dev.Tid)
 	fake := &fakeLauncher{}
 
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: checkout}, fake); err == nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: checkout}, fake); err == nil {
 		t.Fatal("dispatched a review into the developer's checkout")
 	} else {
 		for _, want := range []string{checkout, dev.Tid, "git worktree add"} {
@@ -289,7 +289,7 @@ func TestDispatchRefusesAReviewInTheDeveloperCheckout(t *testing.T) {
 	// A worktree of its own is where the review belongs: it starts, and the launch
 	// record names the directory it was started in.
 	worktree := t.TempDir()
-	started, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: worktree}, fake)
+	started, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: worktree}, fake)
 	if err != nil {
 		t.Fatalf("dispatch into a worktree: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestDispatchRefusesAReviewInTheDeveloperCheckout(t *testing.T) {
 
 	// The developer's own dispatch is unchanged: it works where the work is.
 	devLaunch := &fakeLauncher{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: dev.Tid, Dir: checkout}, devLaunch); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: dev.Tid, Dir: checkout}, devLaunch); err != nil {
 		t.Fatalf("dispatch of the development task: %v", err)
 	}
 	if !strings.Contains(devLaunch.started[0].Prompt, "fs dispatch --project p --task <the review task id> --worktree") {
@@ -312,7 +312,7 @@ func TestDispatchRefusesAReviewInTheDeveloperCheckout(t *testing.T) {
 	// A development row from before paths were recorded: there is no fact to compare.
 	bare := add(t, s, "q")
 	bareReview := addReview(t, s, "q", bare.Tid)
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "q", Task: bareReview.Tid, Dir: t.TempDir()}, &fakeLauncher{}); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "q", Task: bareReview.Tid, Dir: t.TempDir()}, &fakeLauncher{}); err != nil {
 		t.Fatalf("a review of a development task with no recorded path was refused: %v", err)
 	}
 }
@@ -329,7 +329,7 @@ func TestReapClosesOnlyFinishedRounds(t *testing.T) {
 	review := addReview(t, s, "p", dev.Tid)
 	claim(t, s, "p", "s-dev", dev.Tid)
 	devDone(t, s, "p", "s-dev", dev.Tid)
-	started, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
+	started, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
@@ -345,7 +345,7 @@ func TestReapClosesOnlyFinishedRounds(t *testing.T) {
 
 	// A second launch, on a fresh task, whose agent is still working.
 	busy := add(t, s, "p")
-	busyLaunched, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: busy.Tid, Dir: t.TempDir()}, fake)
+	busyLaunched, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: busy.Tid, Dir: t.TempDir()}, fake)
 	if err != nil {
 		t.Fatalf("dispatch busy: %v", err)
 	}
@@ -386,7 +386,7 @@ func TestReapClosesALapsedRound(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := &fakeLauncher{}
-	got, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid}, fake)
+	got, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid}, fake)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestReapClosesAReviewThatEndedInFeedback(t *testing.T) {
 	review := addReview(t, s, "p", dev.Tid)
 	claim(t, s, "p", "s-dev", dev.Tid)
 	fake := &fakeLauncher{}
-	got, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
+	got, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func TestStatusTellsSilenceFromDeath(t *testing.T) {
 	fake := &fakeLauncher{}
 
 	launched := add(t, s, "p")
-	got, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: launched.Tid, Dir: t.TempDir()}, fake)
+	got, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: launched.Tid, Dir: t.TempDir()}, fake)
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
@@ -522,7 +522,7 @@ func TestStatusKeepsTheNewestCaller(t *testing.T) {
 	fake := &fakeLauncher{}
 	task := add(t, s, "p")
 
-	first, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid,
+	first, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid,
 		Dir: t.TempDir(), Caller: "w1:first"}, fake)
 	if err != nil {
 		t.Fatalf("first dispatch: %v", err)
@@ -533,7 +533,7 @@ func TestStatusKeepsTheNewestCaller(t *testing.T) {
 	delete(fake.status, first.Pane) // the agent died: a re-dispatch is allowed
 	*now = now.Add(time.Second)     // a new launch, not an overwrite of the same key
 
-	second, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid,
+	second, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid,
 		Dir: t.TempDir(), Caller: "w1:second"}, fake)
 	if err != nil {
 		t.Fatalf("re-dispatch: %v", err)
@@ -568,7 +568,7 @@ func TestStatusWithoutALauncherStillAnswers(t *testing.T) {
 	s, _ := open(t)
 	task := add(t, s, "p")
 	fake := &fakeLauncher{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
 
@@ -602,7 +602,7 @@ func TestReapKeepsAReviewerThatReclaimed(t *testing.T) {
 	review := addReview(t, s, "p", dev.Tid)
 	claim(t, s, "p", "s-dev", dev.Tid)
 	fake := &fakeLauncher{}
-	got, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
+	got, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,7 +643,7 @@ func TestReapDoesNotReadACompletionRefusalAsAVerdict(t *testing.T) {
 	review := addReview(t, s, "p", dev.Tid)
 	claim(t, s, "p", "s-dev", dev.Tid)
 	fake := &fakeLauncher{}
-	got, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
+	got, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +693,7 @@ func TestDispatchPromptCarriesTheStandard(t *testing.T) {
 		t.Fatalf("add: %v", err)
 	}
 	fake := &fakeLauncher{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: dev.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: dev.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
 	devPrompt := fake.started[0].Prompt
@@ -711,7 +711,7 @@ func TestDispatchPromptCarriesTheStandard(t *testing.T) {
 		Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done",
 		Digest: "abc1234", Note: "ready",
 	})
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch the review: %v", err)
 	}
 	revPrompt := fake.started[1].Prompt
@@ -725,7 +725,7 @@ func TestDispatchPromptCarriesTheStandard(t *testing.T) {
 	// A task with no governing document says so, in the same place, so a reviewer
 	// does not go looking for one.
 	bare := add(t, s, "q")
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "q", Task: bare.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "q", Task: bare.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
 	if barePrompt := fake.started[2].Prompt; !strings.Contains(barePrompt, noSpecFixture) {
@@ -754,7 +754,7 @@ func TestDispatchPromptCarriesTheWorkUnderReview(t *testing.T) {
 		Digest: "aaa1111", Note: "the developer's own conclusion, not evidence",
 	})
 	fake := &fakeLauncher{}
-	first, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
+	first, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
@@ -782,7 +782,7 @@ func TestDispatchPromptCarriesTheWorkUnderReview(t *testing.T) {
 		Digest: "bbb2222", Note: "fixed, trust me",
 	})
 	fake.status = map[string]string{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("re-dispatch: %v", err)
 	}
 	second := fake.started[len(fake.started)-1].Prompt
@@ -811,7 +811,7 @@ func TestDispatchPromptSaysWhenNoCommitChanged(t *testing.T) {
 	review := addReview(t, s, "p", dev.Tid)
 	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: "aaa1111", Note: "ready"})
 	fake := &fakeLauncher{}
-	first, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
+	first, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
@@ -824,7 +824,7 @@ func TestDispatchPromptSaysWhenNoCommitChanged(t *testing.T) {
 	claim(t, s, "p", "s-dev", dev.Tid)
 	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: "aaa1111", Note: "reported again"})
 	fake.status = map[string]string{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("re-dispatch: %v", err)
 	}
 	second := fake.started[len(fake.started)-1].Prompt
@@ -854,7 +854,7 @@ func TestClaimRecordsTheTreeTheWorkStartsFrom(t *testing.T) {
 	review := addReview(t, s, "p", dev.Tid)
 	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: head, Note: "ready"})
 	fake := &fakeLauncher{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
 	if prompt := fake.started[0].Prompt; !strings.Contains(prompt, "git diff "+head+".."+head) && !strings.Contains(prompt, "which is where this work started") {
@@ -871,7 +871,7 @@ func TestClaimRecordsTheTreeTheWorkStartsFrom(t *testing.T) {
 	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: next, Note: "the fix"})
 	*now = now.Add(2 * memory.DefaultTTL) // the first launch's identity is derived from the clock
 	fake.status = map[string]string{}
-	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("re-dispatch: %v", err)
 	}
 	second := fake.started[len(fake.started)-1].Prompt

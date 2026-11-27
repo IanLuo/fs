@@ -700,7 +700,7 @@ func TestStatusShowsTheProcessViewFromTheLauncher(t *testing.T) {
 	stub := launcher.(*stubLauncher)
 
 	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
-	mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--no-wait")
+	mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir())
 
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"status", "--project", "p", "--format", "table"}, &stdout, &stderr); code != 0 {
@@ -748,7 +748,7 @@ func TestPathMovesTheProjectWithoutTouchingATask(t *testing.T) {
 		t.Fatalf("path = %v, want p in %s", bound, moved)
 	}
 
-	started := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--no-wait")
+	started := mustOK(t, "dispatch", "--project", "p", "--task", tid)
 	if started["dir"] != moved {
 		t.Errorf("dispatched into %v, want the project binding %s", started["dir"], moved)
 	}
@@ -891,7 +891,7 @@ func TestDispatchRecordsTheCallerPane(t *testing.T) {
 	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 
 	data := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(),
-		"--no-wait", "--caller-pane", "w1:caller")
+		"--caller-pane", "w1:caller")
 	if got := data["caller_pane"]; got != "w1:caller" {
 		t.Errorf("dispatch result caller_pane = %v, want w1:caller", got)
 	}
@@ -909,13 +909,13 @@ func TestDispatchCallerPaneComesFromTheFlagOrTheHarness(t *testing.T) {
 
 	flagTid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "flag wins", "--check", "true")["task"].(string)
 	data := mustOK(t, "dispatch", "--project", "p", "--task", flagTid, "--dir", t.TempDir(),
-		"--no-wait", "--caller-pane", "w1:typed")
+		"--caller-pane", "w1:typed")
 	if got := data["caller_pane"]; got != "w1:typed" {
 		t.Errorf("with both, caller_pane = %v, want the flag w1:typed", got)
 	}
 
 	envTid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "env wins", "--check", "true")["task"].(string)
-	data = mustOK(t, "dispatch", "--project", "p", "--task", envTid, "--dir", t.TempDir(), "--no-wait")
+	data = mustOK(t, "dispatch", "--project", "p", "--task", envTid, "--dir", t.TempDir())
 	if got := data["caller_pane"]; got != "w9:harness" {
 		t.Errorf("without the flag, caller_pane = %v, want $HERDR_PANE_ID w9:harness", got)
 	}
@@ -931,7 +931,7 @@ func TestDispatchWithoutACallerInventsNone(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "")
 	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 
-	data := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--no-wait")
+	data := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir())
 	if got, ok := data["caller_pane"]; ok {
 		t.Errorf("dispatch invented a caller: %v", got)
 	}
@@ -948,7 +948,7 @@ func TestStatusCarriesTheCallerPane(t *testing.T) {
 	t.Setenv("HERDR_PANE_ID", "")
 
 	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
-	mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--no-wait", "--caller-pane", "w1:caller")
+	mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--caller-pane", "w1:caller")
 	hand := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "never launched", "--check", "true")["task"].(string)
 
 	data := mustOK(t, "status", "--project", "p")
@@ -1028,19 +1028,20 @@ func TestDispatchWaitsForTheClaimingAgent(t *testing.T) {
 	}
 }
 
-// TestDispatchNoWaitReturnsUnconfirmed: fire-and-forget returns at once, and the
-// output says the launch was not confirmed.
-func TestDispatchNoWaitReturnsUnconfirmed(t *testing.T) {
+// TestDispatchReturnsByDefault: without --wait-seconds, dispatch records the
+// launch and returns. The caller is not made to wait for an agent it did not ask
+// to watch, and the output does not claim a confirmation fs never sought.
+func TestDispatchReturnsByDefault(t *testing.T) {
 	scratch(t)
 	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 
 	begin := time.Now()
-	data := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--no-wait")
+	data := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir())
 	if elapsed := time.Since(begin); elapsed > 2*time.Second {
-		t.Errorf("--no-wait took %s", elapsed)
+		t.Errorf("dispatch took %s without being asked to wait", elapsed)
 	}
-	if data["unconfirmed"] != true {
-		t.Errorf("--no-wait output does not mark the launch unconfirmed: %v", data)
+	if data["unconfirmed"] != false {
+		t.Errorf("dispatch claims a confirmation it never sought: %v", data)
 	}
 	if got := latestLaunchOutcome(t, tid); got != coord.OutcomeStarted {
 		t.Errorf("launch outcome = %q, want %q", got, coord.OutcomeStarted)

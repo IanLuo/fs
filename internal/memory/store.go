@@ -85,13 +85,14 @@ func (s *Store) Now() time.Time { return s.Clock() }
 
 // Row is one fs row as memstore returned it. Extra is the caller's JSON: memory
 // carries it and reads only the two fields liveness needs, because knowing what
-// a task is belongs to coord.
+// a task is belongs to coord. The row's title and text are not carried: nothing in
+// fs reads them — every answer is built from the key, the kind and Extra — so they
+// stay memstore's, readable by whoever browses the store.
 type Row struct {
 	ID       int64
 	Kind     string
 	Scope    string
 	OriginID string
-	Text     string
 	Extra    string
 	Ts       time.Time
 	Closed   bool
@@ -238,7 +239,6 @@ func decode(mems []memstore.Memory, want string) []Row {
 			Kind:     m.Kind,
 			Scope:    m.Scope,
 			OriginID: m.OriginId,
-			Text:     m.Text,
 			Extra:    m.Extra,
 			Ts:       m.Ts,
 			Closed:   m.Status == "closed",

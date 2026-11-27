@@ -66,13 +66,14 @@ var helpBlocks = []struct{ name, block string }{
                                      The directory it is run from is recorded
                                      and may not be the developer's checkout.`},
 	{"dispatch", `  fs dispatch --project P --task TID [--kind pi|claude|codex] [--dir DIR]
-              [--worktree] [--wait-seconds N] [--no-wait] [--caller-pane PANE]
+              [--worktree] [--wait-seconds N] [--caller-pane PANE]
                                      Start one agent for one task. fs chooses the
-                                     session id and waits for that session to
-                                     claim the task or report. A launcher that
-                                     fails is a refusal, and so is an agent that
-                                     never takes the prompt. --no-wait returns at
-                                     once and marks the launch unconfirmed.
+                                     session id, starts the process, records the
+                                     launch and returns. A launcher that fails is
+                                     a refusal, never a retry. --wait-seconds asks
+                                     fs to stay while the agent claims the task or
+                                     reports, and a launch nobody saw take the
+                                     task is marked unconfirmed.
                                      --worktree is for a review task: fs reads
                                      the developer's dev-done digest and makes
                                      the reviewer's checkout with git worktree
@@ -331,9 +332,8 @@ func dispatchCmd(args []string) (any, error) {
 	task := fs.String("task", "", "the task to start an agent for")
 	kind := fs.String("kind", "pi", "agent kind: pi, claude or codex")
 	dir := fs.String("dir", "", "where the agent works; defaults to the task's recorded path")
-	waitSeconds := fs.Int("wait-seconds", int(coord.DefaultDispatchWait/time.Second),
-		"how long to wait for the agent to claim the task or report")
-	noWait := fs.Bool("no-wait", false, "return at once and mark the launch unconfirmed")
+	waitSeconds := fs.Int("wait-seconds", 0,
+		"stay this many seconds for the agent to claim the task or report; 0 returns at once")
 	worktree := fs.Bool("worktree", false, "on a review task, make the reviewer's checkout at the developer's digest and start it there")
 	callerFlag := fs.String("caller-pane", "", "the pane that asked for this launch; defaults to $HERDR_PANE_ID")
 	if err := parse(fs, args); err != nil {
@@ -350,8 +350,8 @@ func dispatchCmd(args []string) (any, error) {
 		// invents one.
 		caller = os.Getenv("HERDR_PANE_ID")
 	}
-	if *waitSeconds <= 0 {
-		return nil, usageErr{"dispatch: --wait-seconds must be a positive number of seconds"}
+	if *waitSeconds < 0 {
+		return nil, usageErr{"dispatch: --wait-seconds cannot be negative"}
 	}
 
 	s, err := openStore()
@@ -362,7 +362,7 @@ func dispatchCmd(args []string) (any, error) {
 
 	return coord.Dispatch(s, coord.DispatchInput{
 		Project: *project, Task: *task, Kind: *kind, Dir: *dir,
-		Wait: time.Duration(*waitSeconds) * time.Second, NoWait: *noWait,
+		Wait:     time.Duration(*waitSeconds) * time.Second,
 		Worktree: *worktree,
 		Caller:   caller,
 	}, launcher)

@@ -134,7 +134,7 @@ func snapshot(t *testing.T, s *memory.Store, project string) string {
 	t.Helper()
 	var b strings.Builder
 	for _, r := range rows(t, s, project) {
-		b.WriteString(r.OriginID + "|" + r.Extra + "|" + r.Text + "\n")
+		b.WriteString(r.OriginID + "|" + r.Extra + "\n")
 	}
 	return b.String()
 }

@@ -109,7 +109,7 @@ func newReviewWorktreeRound(t *testing.T) reviewWorktreeRound {
 
 	fake := &fakeLauncher{}
 	started, err := coord.Dispatch(s, coord.DispatchInput{
-		Project: "p", Task: review.Tid, NoWait: true, Worktree: true,
+		Project: "p", Task: review.Tid, Worktree: true,
 	}, fake)
 	if err != nil {
 		t.Fatalf("dispatch with --worktree: %v", err)
@@ -194,7 +194,7 @@ func TestDispatchWorktreeRefusesWithoutAReviewOrATree(t *testing.T) {
 
 	dev := devTaskIn(t, s, "p", repo)
 	if _, err := coord.Dispatch(s, coord.DispatchInput{
-		Project: "p", Task: dev.Tid, NoWait: true, Worktree: true,
+		Project: "p", Task: dev.Tid, Worktree: true,
 	}, &fakeLauncher{}); err == nil || !strings.Contains(err.Error(), "review task") {
 		t.Fatalf("dispatch --worktree on development work = %v, want a refusal naming the review task", err)
 	}
@@ -203,7 +203,7 @@ func TestDispatchWorktreeRefusesWithoutAReviewOrATree(t *testing.T) {
 	// A review whose developer has not reported dev-done names no tree.
 	review := addReview(t, s, "p", dev.Tid)
 	_, err := coord.Dispatch(s, coord.DispatchInput{
-		Project: "p", Task: review.Tid, NoWait: true, Worktree: true,
+		Project: "p", Task: review.Tid, Worktree: true,
 	}, &fakeLauncher{})
 	if err == nil || !strings.Contains(err.Error(), "dev-done digest") {
 		t.Fatalf("dispatch --worktree with no dev-done = %v, want a refusal naming the missing digest", err)
@@ -217,7 +217,7 @@ func TestDispatchWorktreeRefusesWithoutAReviewOrATree(t *testing.T) {
 		Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: head, Note: "ready",
 	})
 	if _, err := coord.Dispatch(s, coord.DispatchInput{
-		Project: "p", Task: review.Tid, NoWait: true, Worktree: true,
+		Project: "p", Task: review.Tid, Worktree: true,
 	}, &fakeLauncher{}); err != nil {
 		t.Fatalf("dispatch --worktree after dev-done: %v", err)
 	}
@@ -310,7 +310,7 @@ func TestDoneNeverRemovesADirectoryFsDidNotMake(t *testing.T) {
 
 	mine := t.TempDir() // a checkout fs did not make: no launch row says worktree
 	started, err := coord.Dispatch(s, coord.DispatchInput{
-		Project: "p", Task: review.Tid, NoWait: true, Dir: mine,
+		Project: "p", Task: review.Tid, Dir: mine,
 	}, &fakeLauncher{})
 	if err != nil {
 		t.Fatalf("dispatch into an existing directory: %v", err)

@@ -50,10 +50,6 @@ const (
 	StatusGone    = "gone"
 )
 
-// DefaultDispatchWait is how long dispatch waits for the agent to take the task
-// before the launch is a refusal.
-const DefaultDispatchWait = 60 * time.Second
-
 // Launch outcomes recorded on the launch row. "started" is a launch fs accepted;
 // "unconfirmed" is one where no signal arrived in the window, so the record says
 // what fs knows rather than what it hoped.
@@ -74,11 +70,10 @@ type DispatchInput struct {
 	Dir     string // default: --dir, then the newest fs path binding, then the task's path
 
 	// Wait is the window in which the agent must claim the task or write
-	// evidence. Zero means DefaultDispatchWait; NoWait skips the wait.
+	// evidence. Zero — the default — returns as soon as the launch is recorded,
+	// which is all the spec asks of dispatch: a pane that exists is not evidence
+	// that the agent took the prompt, and asking later is what status is for.
 	Wait time.Duration
-	// NoWait is fire-and-forget: start, record, return, and mark the result
-	// unconfirmed because nothing was seen.
-	NoWait bool
 
 	// Worktree asks fs to make the review's own checkout: the developer's newest
 	// dev-done digest, checked out in a sibling directory, so the reviewer starts
@@ -227,13 +222,9 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 	}
 
 	outcome := OutcomeStarted
-	unconfirmed := in.NoWait
+	unconfirmed := false
 	var waitErr error
-	if !in.NoWait {
-		window := in.Wait
-		if window <= 0 {
-			window = DefaultDispatchWait
-		}
+	if window := in.Wait; window > 0 {
 		took, err := waitForAgent(s, scope, task.Tid, sid, window)
 		switch {
 		case err != nil:

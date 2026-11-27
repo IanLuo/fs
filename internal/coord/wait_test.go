@@ -137,28 +137,29 @@ func TestDispatchRefusesAnAgentThatNeverWakes(t *testing.T) {
 	}
 }
 
-// TestDispatchNoWaitMarksUnconfirmed: fire-and-forget returns without waiting and
-// says so, so a reader never mistakes a started process for a working agent.
-func TestDispatchNoWaitMarksUnconfirmed(t *testing.T) {
+// TestDispatchReturnsWithoutAWindow: dispatch does not wait unless the caller asks
+// for a window, and a launch it did not watch is `started`, not `unconfirmed`: fs
+// has no fact about the agent either way, and status is where that is asked.
+func TestDispatchReturnsWithoutAWindow(t *testing.T) {
 	s, _ := open(t)
 	task := add(t, s, "p")
 	fake := &fakeLauncher{}
 
 	started := time.Now()
 	got, err := coord.Dispatch(s, coord.DispatchInput{
-		Project: "p", Task: task.Tid, Dir: t.TempDir(), NoWait: true,
+		Project: "p", Task: task.Tid, Dir: t.TempDir(),
 	}, fake)
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
-		t.Errorf("--no-wait took %s", elapsed)
+		t.Errorf("dispatch without a window took %s", elapsed)
 	}
-	if !got.Unconfirmed {
-		t.Error("--no-wait did not mark the launch unconfirmed")
+	if got.Unconfirmed {
+		t.Error("a launch nobody waited on was marked unconfirmed: no window means no attempt to confirm")
 	}
 	if got := launchOutcome(t, s, "p", task.Tid); got != coord.OutcomeStarted {
-		t.Errorf("launch outcome = %q, want %q: --no-wait keeps the accepted launch", got, coord.OutcomeStarted)
+		t.Errorf("launch outcome = %q, want %q", got, coord.OutcomeStarted)
 	}
 }
 
