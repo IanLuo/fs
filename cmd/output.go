@@ -105,6 +105,33 @@ func processCell(p coord.Process) string {
 // project and one line per task. It renders the same report the JSON envelope
 // carries, so the two views cannot disagree — there is no second read, no
 // rendering state, and nothing stored.
+// renderPlan is the plan as one line per task: what to run, or why to wait. It is
+// a table because the caller reads it at a glance, and the JSON is there when a
+// program does.
+func renderPlan(r coord.PlanReport) string {
+	var b strings.Builder
+	if len(r.Steps) == 0 {
+		b.WriteString("nothing to do: no open task\n")
+		return b.String()
+	}
+	width := 0
+	for _, s := range r.Steps {
+		if n := len(s.State); n > width {
+			width = n
+		}
+	}
+	for _, s := range r.Steps {
+		fmt.Fprintf(&b, "%-*s  %s  %s %s\n", width, s.State, s.Task, s.Kind, s.Reason)
+		if s.Command != "" {
+			fmt.Fprintf(&b, "%-*s  %s\n", width, "", s.Command)
+		}
+	}
+	if r.Warning != "" {
+		fmt.Fprintf(&b, "%s\n", r.Warning)
+	}
+	return b.String()
+}
+
 func renderStatus(r coord.StatusReport, now time.Time) string {
 	var b strings.Builder
 	tasks, byState, stale := 0, map[string]int{}, false

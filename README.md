@@ -27,8 +27,17 @@ fs dispatch --project P --task TID [--kind pi|claude|codex] [--dir DIR]
             [--worktree] [--wait-seconds N]
 fs path   --project P --path DIR
 fs reap   [--project P]
+fs plan   [--project P] [--session S] [--format json|table]
 fs status [--project P] [--session S] [--format json|table]
 ```
+
+`fs plan` is the next step, derived from rows: one command per open task, or why there is
+nothing to run. It writes nothing and starts nothing, so a caller runs the command and
+asks again. The order is fixed and first-match wins — reported done before a live pane
+before a live claim before a dispatch — because a plan that picks by preference is a
+second opinion about the protocol. A combination no branch names is reported as
+`unnamed` with its facts, never guessed, and a task fs cannot explain is a task nobody
+should dispatch blind.
 
 `--path` is resolved when the task is written, so `--path .` records the directory you ran
 it from, not a dot that means whatever directory the reader stands in.

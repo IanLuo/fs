@@ -70,6 +70,7 @@
 - **The prompt is fs's, not the harness's.** It carries the store (`MEMSTORE_DB`), because a pane inherits the launcher's environment and not the caller's — without it fs starts an agent that claims in a different store. It carries the document the task implements with the criteria it covers, and every declared check; a reviewer also gets the goal of the work it judges, the commit under review, the diff that commit is read against, and the previous round's verdict verbatim. Both roles get the round's ending.
 - **Harness → fs: runtime status.** A harness that can observe process lifecycle reports it as `fs.event` with `role=runtime`. A harness that cannot leaves it absent, and absence reads as `unknown` — never as alive.
 - **fs → reviewer.** The review input is assembled from rows — the goal, the document and the criteria it covers, the commit the developer finished, the diff from the round's base (the oldest claim's `base` on round one; the previous round's `dev-done` digest after it), and the previous verdict as the developer left it — a fixed field list, not a transcript. Independence is a data shape, not an instruction.
+- **The next step is derived, never recited.** `fs plan` answers, per open task, one command or one reason to wait. It is read-only: it writes nothing, starts nothing, and a caller runs the command and asks again — two steps from one read is a step taken on facts that have moved. Its precedence is fixed and first-match wins, so a task has exactly one step: reported done (and its review's verdict) before a live pane, before a live claim, before a dispatch; on a review, an unrecorded tree before an answered round, and the three answers at the tree before the close the gate owns. Every branch reads dated, typed facts — a claim and its liveness, a `dev-done` digest, a review task, the three answers, a launch row, the launcher's pane list — and none reads a report's prose, which is where "dev-done" and "nothing" read alike. The close is named, never predicted: the plan points at `fs done`, so the plan and the gate cannot disagree. A combination no branch names is reported as `unnamed` with its facts, and a missing or dead directory as `needs-path`, because a plan that guesses is a second opinion about the protocol. It exists because the loop it describes went un-run for four days: a numbered prompt is a procedure a reader must remember, and a derivation from rows is one they cannot forget.
 - **fs → user.** JSON envelopes over `fs:` rows only. Aggregate queries cross projects; an agent's query is limited to its bound project.
 
 ## R4 Failure modes
@@ -97,7 +98,7 @@
 - No copying of project state or history out of memstore.
 - No new memstore API. If the claim protocol ever appears to need one, the first question is whether the protocol is wrong.
 - No spec parser. fs reads a document once, at write, to refuse a path that is missing, relative or unfrozen. It does not parse criteria; the reviewer proves the ones the task named.
-- Eight verbs total: `add`, `claim`, `report`, `done`, `dispatch`, `path`, `reap`, `status`.
+- Nine verbs total: `add`, `claim`, `report`, `done`, `dispatch`, `path`, `reap`, `plan`, `status`.
 
 ## R7 Structure — layers, tree, and the delete list
 - **Folded deliberately.** The architecture rung (layers, repo tree, cross-cutting) lives here rather than in a third document: the rebuild is one product, and a reader who needs three pages to learn it will read one. `fs-rebuild.md` is the contract; this page is the whole structure.
@@ -123,10 +124,10 @@ fs/                        this repository — the tool, not a consumer of it
   internal/logging/ logging.go                 unchanged, reused as-is
   vendor/         committed; the build is hermetic and offline
 ```
-- **The surface — one writer, one closer, one reader.** Eighteen names carry the whole tool. The eight operations are irreducible: every pair of them is separated by an invariant, and merging any pair loses one. Everything else folds, because the names were one concept split for no reason — six writers become one, two readers become one, and seven of the eight folds cost nothing.
+- **The surface — one writer, one closer, one reader.** Nineteen names carry the whole tool. The nine operations are irreducible: every pair of them is separated by an invariant, and merging any pair loses one — `plan` is irreducible in the other direction, because it is the one verb that owns no rule and must keep none: it derives from the rows `status` reads, in the order the protocol runs. Everything else folds, because the names were one concept split for no reason — six writers become one, two readers become one, and seven of the eight folds cost nothing.
 
 ```text
-ops      Add · Claim · Report · Done · Dispatch · Reap · SetPath · Status
+ops      Add · Claim · Report · Done · Dispatch · Reap · SetPath · Plan · Status
 append   Store · Append · Retire · Rows   one handle, one writer, one closer, one reader
 derive   Index                            five answers, from rows alone
 world    Launcher · Worktree              the only side effects
