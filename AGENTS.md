@@ -33,6 +33,10 @@ so the build is hermetic. If `go.mod` changes, regenerate the tree with
   silently drops one invariant.
 - **Order is bind, then claim.** A failure after the bind burns the session and holds
   nothing. That is safe and accepted; the fix is a new session, not a retry.
+- **The launch row precedes the prompt.** `Start` makes the pane; fs writes the row;
+  `Prompt` hands over the work. Delivery blocks until the agent's turn ends, so a row
+  written after it lands after whatever the agent did — and a round that closes inside
+  that turn leaves its checkout behind, because the close finds no launch to remove.
 - **`ErrDuplicateOrigin` is the arbiter.** If the claim path becomes a read-then-write, the
   guarantee is gone. `TestClaimBarrier*` fails if a winner is decided from a read.
 - **`internal/memory` is the only importer of memstore.** `internal/coord` must not import
