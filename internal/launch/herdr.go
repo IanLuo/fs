@@ -42,11 +42,8 @@ func (h Herdr) bin() string {
 
 // Start splits a pane, starts the agent in it, and hands it the prompt.
 //
-// The prompt is delivered last and its failure is not fatal: herdr reports
-// `agent_prompt_stalled` when an agent has not visibly started within a few
-// seconds, and that is a hint, not a verdict — whether the agent worked is decided
-// in fs, by whether the task moved. Killing the pane here would discard a
-// reviewer that was merely slow to draw its first frame.
+// The prompt is not delivered here: fs records the launch between the two calls, so
+// the row exists before the agent can do anything it would describe. See Prompt.
 func (h Herdr) Start(spec coord.LaunchSpec) (coord.Handle, error) {
 	bin := h.bin()
 	out, err := run(bin, "pane", "split", "--current", "--direction", "down", "--cwd", spec.Dir, "--no-focus")
@@ -73,14 +70,17 @@ func (h Herdr) Start(spec coord.LaunchSpec) (coord.Handle, error) {
 		_ = h.Close(handle) // do not leave a pane holding a bare shell
 		return coord.Handle{}, fmt.Errorf("herdr agent start: %w", err)
 	}
-	// A prompt that herdr reports as failed is not treated as fatal, and the pane
-	// is not closed. herdr exits non-zero when the agent has not visibly started
-	// within the timeout (`agent_prompt_stalled`), which a real agent almost always
-	// is — and an agent that truly never read the prompt never claims, so `reap`
-	// ends it once the round's lease lapses. Deciding here would kill reviewers
-	// that were merely slow to draw.
-	_, _ = run(bin, "agent", "prompt", spec.Name, spec.Prompt, "--wait", "--timeout", "30000")
 	return handle, nil
+}
+
+// Prompt hands the agent its work. herdr reports `agent_prompt_stalled` when an
+// agent has not visibly started within the timeout, and that is a hint, not a
+// verdict: an agent that truly never read the prompt never claims, so the round's
+// lease decides, and killing the pane here would discard a reviewer that was merely
+// slow to draw.
+func (h Herdr) Prompt(handle coord.Handle, prompt string) error {
+	_, _ = run(h.bin(), "agent", "prompt", handle.Name, prompt, "--wait", "--timeout", "30000")
+	return nil
 }
 
 // List reports every live agent herdr knows, by pane. One call answers for a whole

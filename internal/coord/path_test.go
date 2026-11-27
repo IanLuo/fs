@@ -88,8 +88,8 @@ func TestDispatchFollowsTheNewestBinding(t *testing.T) {
 	if len(fake.started) != 1 || fake.started[0].Dir != moved {
 		t.Errorf("launcher was given %+v, want the binding", fake.started)
 	}
-	if !strings.Contains(fake.started[0].Prompt, moved) {
-		t.Errorf("prompt does not name the binding:\n%s", fake.started[0].Prompt)
+	if !strings.Contains(fake.prompt(0), moved) {
+		t.Errorf("prompt does not name the binding:\n%s", fake.prompt(0))
 	}
 
 	// The task row is untouched: still one task row, still its own recorded path.

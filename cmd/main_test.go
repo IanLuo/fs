@@ -46,17 +46,30 @@ type stubLauncher struct {
 	live    map[string]string // pane -> working|idle
 	panes   map[string]string // name -> pane, for the handles it issued
 	closed  []string
-	onStart func(coord.LaunchSpec) // what the started agent does, if anything
+	onStart func(coord.LaunchSpec, string) // what the prompted agent does, if anything
+	prompts map[string]string              // agent name → the work it was handed
 }
 
 func (l *stubLauncher) Start(spec coord.LaunchSpec) (coord.Handle, error) {
 	pane := "w1:" + spec.Name
 	l.panes[spec.Name] = pane
 	l.live[pane] = coord.StatusWorking
-	if l.onStart != nil {
-		l.onStart(spec)
-	}
 	return coord.Handle{Pane: pane, Name: spec.Name, Dir: spec.Dir}, nil
+}
+
+func (l *stubLauncher) Prompt(h coord.Handle, prompt string) error {
+	if l.prompts == nil {
+		l.prompts = map[string]string{}
+	}
+	l.prompts[h.Name] = prompt
+	if l.onStart != nil {
+		for name, pane := range l.panes {
+			if pane == h.Pane {
+				l.onStart(coord.LaunchSpec{Name: name, Kind: h.Name, Dir: h.Dir}, prompt)
+			}
+		}
+	}
+	return nil
 }
 
 func (l *stubLauncher) List() (map[string]string, error) {
@@ -822,8 +835,10 @@ func promptSession(t *testing.T, prompt string) string {
 	return ""
 }
 
-// latestLaunchOutcome reads the outcome on the newest launch row for a task.
-func latestLaunchOutcome(t *testing.T, tid string) string {
+// launchRowsFor is the launch rows recorded for one task. fs writes the row before
+// the agent is told what to do, so a dispatch that sent a prompt has one whichever
+// way its window went.
+func launchRowsFor(t *testing.T, tid string) []memory.Row {
 	t.Helper()
 	s, err := memory.Open(os.Getenv("MEMSTORE_DB"))
 	if err != nil {
@@ -834,21 +849,13 @@ func latestLaunchOutcome(t *testing.T, tid string) string {
 	if err != nil {
 		t.Fatalf("rows: %v", err)
 	}
-	outcome := ""
+	var out []memory.Row
 	for _, r := range rows {
-		if r.Kind != memory.KindLaunch || r.Task() != tid {
-			continue
+		if r.Kind == memory.KindLaunch && r.Task() == tid {
+			out = append(out, r)
 		}
-		var ex struct {
-			Outcome string `json:"outcome"`
-		}
-		if err := json.Unmarshal([]byte(r.Extra), &ex); err != nil {
-			t.Fatalf("launch extra: %v", err)
-		}
-		outcome = ex.Outcome // newest first
-		break
 	}
-	return outcome
+	return out
 }
 
 // latestLaunchCaller reads caller_pane from the newest launch row for a task. The
@@ -1003,8 +1010,8 @@ func TestDispatchRefusesAnAgentThatNeverTakesThePrompt(t *testing.T) {
 	if len(stub.closed) != 0 || len(stub.live) != 1 {
 		t.Errorf("the slow pane was closed: closed %v, live %v", stub.closed, stub.live)
 	}
-	if got := latestLaunchOutcome(t, tid); got != coord.OutcomeUnconfirmed {
-		t.Errorf("launch outcome = %q, want %q", got, coord.OutcomeUnconfirmed)
+	if n := len(launchRowsFor(t, tid)); n != 1 {
+		t.Errorf("%d launch rows after a declined window, want 1: the row is written before the prompt", n)
 	}
 }
 
@@ -1015,16 +1022,16 @@ func TestDispatchWaitsForTheClaimingAgent(t *testing.T) {
 	stub := launcher.(*stubLauncher)
 	tid := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
 
-	stub.onStart = func(spec coord.LaunchSpec) {
-		sid := promptSession(t, spec.Prompt)
+	stub.onStart = func(_ coord.LaunchSpec, prompt string) {
+		sid := promptSession(t, prompt)
 		mustOK(t, "claim", "--project", "p", "--session", sid, "--task", tid)
 	}
 	started := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--wait-seconds", "2")
 	if started["unconfirmed"] != false {
 		t.Errorf("a claimed task reads unconfirmed: %v", started)
 	}
-	if got := latestLaunchOutcome(t, tid); got != coord.OutcomeStarted {
-		t.Errorf("launch outcome = %q, want %q", got, coord.OutcomeStarted)
+	if n := len(launchRowsFor(t, tid)); n != 1 {
+		t.Errorf("%d launch rows, want 1", n)
 	}
 }
 
@@ -1043,8 +1050,8 @@ func TestDispatchReturnsByDefault(t *testing.T) {
 	if data["unconfirmed"] != false {
 		t.Errorf("dispatch claims a confirmation it never sought: %v", data)
 	}
-	if got := latestLaunchOutcome(t, tid); got != coord.OutcomeStarted {
-		t.Errorf("launch outcome = %q, want %q", got, coord.OutcomeStarted)
+	if n := len(launchRowsFor(t, tid)); n != 1 {
+		t.Errorf("%d launch rows, want 1", n)
 	}
 }
 

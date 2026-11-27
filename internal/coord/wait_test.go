@@ -1,7 +1,6 @@
 package coord_test
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -24,29 +23,6 @@ func sessionFromPrompt(t *testing.T, prompt string) string {
 	return ""
 }
 
-// launchOutcome reads the outcome recorded on the newest launch row for a task.
-func launchOutcome(t *testing.T, s *memory.Store, project, tid string) string {
-	t.Helper()
-	var newest string
-	var at time.Time
-	for _, r := range launchRows(t, s, project) {
-		if r.Task() != tid {
-			continue
-		}
-		var ex struct {
-			Outcome string    `json:"outcome"`
-			At      time.Time `json:"at"`
-		}
-		if err := json.Unmarshal([]byte(r.Extra), &ex); err != nil {
-			t.Fatalf("launch extra: %v", err)
-		}
-		if ex.At.After(at) {
-			at, newest = ex.At, ex.Outcome
-		}
-	}
-	return newest
-}
-
 // TestDispatchWaitsForTheAgentToClaim: a started pane is not evidence that the
 // agent took the prompt. The dispatch succeeds because a row says the agent
 // claimed, and the pane is left alone.
@@ -54,8 +30,8 @@ func TestDispatchWaitsForTheAgentToClaim(t *testing.T) {
 	s, _ := open(t)
 	task := add(t, s, "p")
 	fake := &fakeLauncher{}
-	fake.onStart = func(spec coord.LaunchSpec) {
-		sid := sessionFromPrompt(t, spec.Prompt)
+	fake.onStart = func(_ coord.LaunchSpec, prompt string) {
+		sid := sessionFromPrompt(t, prompt)
 		if _, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: sid, Task: task.Tid}); err != nil {
 			t.Fatalf("agent claim: %v", err)
 		}
@@ -73,8 +49,8 @@ func TestDispatchWaitsForTheAgentToClaim(t *testing.T) {
 	if len(fake.started) != 1 {
 		t.Fatalf("started %d agents, want 1", len(fake.started))
 	}
-	if got := launchOutcome(t, s, "p", task.Tid); got != coord.OutcomeStarted {
-		t.Errorf("launch outcome = %q, want %q", got, coord.OutcomeStarted)
+	if n := len(launchRows(t, s, "p")); n != 1 {
+		t.Errorf("%d launch rows, want 1", n)
 	}
 	if len(fake.closed) != 0 {
 		t.Errorf("dispatch closed a pane it should have left open: %v", fake.closed)
@@ -87,8 +63,8 @@ func TestDispatchAcceptsEvidenceWithoutAClaim(t *testing.T) {
 	s, _ := open(t)
 	task := add(t, s, "p")
 	fake := &fakeLauncher{}
-	fake.onStart = func(spec coord.LaunchSpec) {
-		sid := sessionFromPrompt(t, spec.Prompt)
+	fake.onStart = func(_ coord.LaunchSpec, prompt string) {
+		sid := sessionFromPrompt(t, prompt)
 		if err := s.PutEvent(memory.Scope("p"), task.Tid, sid, 1, "progress", `{"state":"progress","role":"dev"}`); err != nil {
 			t.Fatalf("agent evidence: %v", err)
 		}
@@ -106,9 +82,9 @@ func TestDispatchAcceptsEvidenceWithoutAClaim(t *testing.T) {
 }
 
 // TestDispatchRefusesAnAgentThatNeverWakes: nothing claimed and nothing written
-// inside the window is a refusal. The launch row says unconfirmed, the pane stays
-// open because a slow start must not be killed, and one line names the pane and
-// the session.
+// inside the window is a refusal. The pane stays open because a slow start must not
+// be killed, one line names the pane and the session, and the launch row is there
+// either way — it is written before the agent is told anything.
 func TestDispatchRefusesAnAgentThatNeverWakes(t *testing.T) {
 	s, _ := open(t)
 	task := add(t, s, "p")
@@ -126,8 +102,8 @@ func TestDispatchRefusesAnAgentThatNeverWakes(t *testing.T) {
 	if !strings.Contains(err.Error(), "pane-fs-") || !strings.Contains(err.Error(), "session d-") {
 		t.Errorf("refusal does not name the pane and the session: %v", err)
 	}
-	if got := launchOutcome(t, s, "p", task.Tid); got != coord.OutcomeUnconfirmed {
-		t.Errorf("launch outcome = %q, want %q", got, coord.OutcomeUnconfirmed)
+	if n := len(launchRows(t, s, "p")); n != 1 {
+		t.Errorf("%d launch rows after a declined window, want 1: the record is written before the prompt, so it exists whichever way the window went", n)
 	}
 	if len(fake.closed) != 0 {
 		t.Errorf("dispatch closed the slow pane: %v", fake.closed)
@@ -158,15 +134,15 @@ func TestDispatchReturnsWithoutAWindow(t *testing.T) {
 	if got.Unconfirmed {
 		t.Error("a launch nobody waited on was marked unconfirmed: no window means no attempt to confirm")
 	}
-	if got := launchOutcome(t, s, "p", task.Tid); got != coord.OutcomeStarted {
-		t.Errorf("launch outcome = %q, want %q", got, coord.OutcomeStarted)
+	if n := len(launchRows(t, s, "p")); n != 1 {
+		t.Errorf("%d launch rows, want 1", n)
 	}
 }
 
-// TestDispatchAllowsRedispatchAfterAnUnconfirmedLaunch: the no-retry rule is
-// about a launcher that fails, not an agent that never woke. The second dispatch
-// names the attempt it replaces.
-func TestDispatchAllowsRedispatchAfterAnUnconfirmedLaunch(t *testing.T) {
+// TestDispatchAllowsRedispatchOnceThePaneIsGone: the no-retry rule is about a
+// launcher that fails, not an agent that never woke. The launcher says the pane is
+// gone, so the second dispatch is the recovery, and it names the attempt it ends.
+func TestDispatchAllowsRedispatchOnceThePaneIsGone(t *testing.T) {
 	s, now := open(t)
 	task := add(t, s, "p")
 	fake := &fakeLauncher{}
@@ -181,9 +157,15 @@ func TestDispatchAllowsRedispatchAfterAnUnconfirmedLaunch(t *testing.T) {
 		t.Fatalf("started %d agents, want 1", len(fake.started))
 	}
 
+	// The attempt is over: reap closed the pane nobody saw wake. That is the signal
+	// a re-dispatch goes on — a pane that is still there is still a worker, whatever
+	// its lease says.
+	for pane := range fake.status {
+		delete(fake.status, pane)
+	}
 	*now = now.Add(time.Second) // a re-dispatch happens in a later second
-	fake.onStart = func(spec coord.LaunchSpec) {
-		sid := sessionFromPrompt(t, spec.Prompt)
+	fake.onStart = func(_ coord.LaunchSpec, prompt string) {
+		sid := sessionFromPrompt(t, prompt)
 		if _, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: sid, Task: task.Tid}); err != nil {
 			t.Fatalf("second agent claim: %v", err)
 		}

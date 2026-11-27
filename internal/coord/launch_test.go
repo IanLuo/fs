@@ -19,7 +19,8 @@ type fakeLauncher struct {
 	closed   []string
 	startErr error
 	listErr  error
-	onStart  func(coord.LaunchSpec) // what the started agent does, if anything
+	onStart  func(coord.LaunchSpec, string) // what the prompted agent does, if anything
+	prompts  map[string]string              // agent name → the work it was handed
 }
 
 func (f *fakeLauncher) Start(spec coord.LaunchSpec) (coord.Handle, error) {
@@ -27,6 +28,9 @@ func (f *fakeLauncher) Start(spec coord.LaunchSpec) (coord.Handle, error) {
 		return coord.Handle{}, f.startErr
 	}
 	f.started = append(f.started, spec)
+	if f.prompts == nil {
+		f.prompts = map[string]string{}
+	}
 	pane := "pane-" + spec.Name
 	if f.status == nil {
 		f.status = map[string]string{}
@@ -34,10 +38,32 @@ func (f *fakeLauncher) Start(spec coord.LaunchSpec) (coord.Handle, error) {
 	if _, ok := f.status[pane]; !ok {
 		f.status[pane] = coord.StatusWorking
 	}
-	if f.onStart != nil {
-		f.onStart(spec)
-	}
 	return coord.Handle{Pane: pane, Name: spec.Name, Dir: spec.Dir}, nil
+}
+
+// Prompt is where a fake agent does its work: the record is supposed to be written
+// before this call, so a fixture that acts here acts after the launch row exists.
+func (f *fakeLauncher) Prompt(h coord.Handle, prompt string) error {
+	if f.prompts == nil {
+		f.prompts = map[string]string{}
+	}
+	f.prompts[h.Name] = prompt
+	if f.onStart != nil {
+		for _, spec := range f.started {
+			if spec.Name == h.Name {
+				f.onStart(spec, prompt)
+			}
+		}
+	}
+	return nil
+}
+
+// prompt is what the nth started agent was handed.
+func (f *fakeLauncher) prompt(n int) string {
+	if n >= len(f.started) {
+		return ""
+	}
+	return f.prompts[f.started[n].Name]
 }
 
 func (f *fakeLauncher) List() (map[string]string, error) {
@@ -69,6 +95,30 @@ func launchRows(t *testing.T, s *memory.Store, project string) []memory.Row {
 	return out
 }
 
+// TestTheLaunchRowExistsBeforeThePrompt: fs records the launch before it hands the
+// agent the work. The other order looked fine and failed in the first real round —
+// the prompt call blocks until the agent finishes its turn, so a round that ends
+// inside that turn closes before its own launch row is written, and the close then
+// finds nothing to remove.
+func TestTheLaunchRowExistsBeforeThePrompt(t *testing.T) {
+	s, _ := open(t)
+	task := add(t, s, "p")
+	fake := &fakeLauncher{}
+	seen := -1
+	fake.onStart = func(coord.LaunchSpec, string) {
+		seen = len(launchRows(t, s, "p"))
+	}
+
+	if _, err := coord.Dispatch(s, coord.DispatchInput{
+		Project: "p", Task: task.Tid, Dir: t.TempDir(),
+	}, fake); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	if seen != 1 {
+		t.Errorf("%d launch rows when the prompt was delivered, want 1: the record is written before the work it describes", seen)
+	}
+}
+
 // TestDispatchStartsOneAgentAndRecordsIt: fs chooses the identity, hands it over in
 // the prompt, and records what it started — because closing a pane is only safe
 // when there is a record that fs opened it.
@@ -84,15 +134,15 @@ func TestDispatchStartsOneAgentAndRecordsIt(t *testing.T) {
 	if len(fake.started) != 1 {
 		t.Fatalf("started %d agents, want 1", len(fake.started))
 	}
-	if !strings.Contains(fake.started[0].Prompt, "--session "+got.Session+" --task "+task.Tid) {
-		t.Errorf("prompt does not hand over the identity:\n%s", fake.started[0].Prompt)
+	if !strings.Contains(fake.prompt(0), "--session "+got.Session+" --task "+task.Tid) {
+		t.Errorf("prompt does not hand over the identity:\n%s", fake.prompt(0))
 	}
-	if !strings.Contains(fake.started[0].Prompt, "fs claim") || !strings.Contains(fake.started[0].Prompt, "fs report") {
-		t.Errorf("prompt does not say how to claim and report:\n%s", fake.started[0].Prompt)
+	if !strings.Contains(fake.prompt(0), "fs claim") || !strings.Contains(fake.prompt(0), "fs report") {
+		t.Errorf("prompt does not say how to claim and report:\n%s", fake.prompt(0))
 	}
 	// The handover is refused until the review task exists, so the prompt asks for
 	// the review task before the dev-done, not after it.
-	prompt := fake.started[0].Prompt
+	prompt := fake.prompt(0)
 	addReviewAt := strings.Index(prompt, "--review-of "+task.Tid)
 	devDoneAt := strings.Index(prompt, "--state dev-done")
 	if addReviewAt < 0 || devDoneAt < 0 || addReviewAt > devDoneAt {
@@ -170,8 +220,8 @@ func TestDispatchPinsTheStore(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
-	if !strings.Contains(fake.started[0].Prompt, "export MEMSTORE_DB="+s.Path()) {
-		t.Errorf("prompt does not pin the store %q:\n%s", s.Path(), fake.started[0].Prompt)
+	if !strings.Contains(fake.prompt(0), "export MEMSTORE_DB="+s.Path()) {
+		t.Errorf("prompt does not pin the store %q:\n%s", s.Path(), fake.prompt(0))
 	}
 }
 
@@ -233,7 +283,7 @@ func TestDispatchAsksAReviewerForChecks(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch review: %v", err)
 	}
-	prompt := fake.started[0].Prompt
+	prompt := fake.prompt(0)
 	for _, want := range []string{"independent reviewer", dev.Checks[0], "--role review", "--exit", "--digest", "not trust the task text", "not the developer's checkout"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("reviewer prompt is missing %q:\n%s", want, prompt)
@@ -305,8 +355,8 @@ func TestDispatchRefusesAReviewInTheDeveloperCheckout(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: dev.Tid, Dir: checkout}, devLaunch); err != nil {
 		t.Fatalf("dispatch of the development task: %v", err)
 	}
-	if !strings.Contains(devLaunch.started[0].Prompt, "fs dispatch --project p --task <the review task id> --worktree") {
-		t.Errorf("the developer's prompt does not say to dispatch the review with --worktree:\n%s", devLaunch.started[0].Prompt)
+	if !strings.Contains(devLaunch.prompt(0), "fs dispatch --project p --task <the review task id> --worktree") {
+		t.Errorf("the developer's prompt does not say to dispatch the review with --worktree:\n%s", devLaunch.prompt(0))
 	}
 
 	// A development row from before paths were recorded: there is no fact to compare.
@@ -696,7 +746,7 @@ func TestDispatchPromptCarriesTheStandard(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: dev.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
-	devPrompt := fake.started[0].Prompt
+	devPrompt := fake.prompt(0)
 	for _, want := range []string{doc, "AC1: the parser refuses empty input", "AC2: a lapse reads unknown"} {
 		if !strings.Contains(devPrompt, want) {
 			t.Errorf("development prompt does not carry %q:\n%s", want, devPrompt)
@@ -714,7 +764,7 @@ func TestDispatchPromptCarriesTheStandard(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch the review: %v", err)
 	}
-	revPrompt := fake.started[1].Prompt
+	revPrompt := fake.prompt(1)
 	if !strings.Contains(revPrompt, doc) || !strings.Contains(revPrompt, "AC2: a lapse reads unknown") {
 		t.Errorf("review prompt does not carry the inherited standard:\n%s", revPrompt)
 	}
@@ -728,7 +778,7 @@ func TestDispatchPromptCarriesTheStandard(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "q", Task: bare.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
-	if barePrompt := fake.started[2].Prompt; !strings.Contains(barePrompt, noSpecFixture) {
+	if barePrompt := fake.prompt(2); !strings.Contains(barePrompt, noSpecFixture) {
 		t.Errorf("prompt does not carry the reason no document governs the change:\n%s", barePrompt)
 	}
 }
@@ -758,7 +808,7 @@ func TestDispatchPromptCarriesTheWorkUnderReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
-	prompt := fake.started[0].Prompt
+	prompt := fake.prompt(0)
 	for _, want := range []string{"make the parser refuse empty input", "The tree under review is aaa1111"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("review prompt does not carry %q:\n%s", want, prompt)
@@ -785,7 +835,7 @@ func TestDispatchPromptCarriesTheWorkUnderReview(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("re-dispatch: %v", err)
 	}
-	second := fake.started[len(fake.started)-1].Prompt
+	second := fake.prompt(len(fake.started) - 1)
 	for _, want := range []string{
 		"the parser still accepts empty input; refuse it at the head of parse()",
 		"The previous round ended fail",
@@ -827,7 +877,7 @@ func TestDispatchPromptSaysWhenNoCommitChanged(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("re-dispatch: %v", err)
 	}
-	second := fake.started[len(fake.started)-1].Prompt
+	second := fake.prompt(len(fake.started) - 1)
 	if !strings.Contains(second, "no commit changed since") {
 		t.Errorf("round two's prompt does not say the tree is unchanged:\n%s", second)
 	}
@@ -857,7 +907,7 @@ func TestClaimRecordsTheTreeTheWorkStartsFrom(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
-	if prompt := fake.started[0].Prompt; !strings.Contains(prompt, "git diff "+head+".."+head) && !strings.Contains(prompt, "which is where this work started") {
+	if prompt := fake.prompt(0); !strings.Contains(prompt, "git diff "+head+".."+head) && !strings.Contains(prompt, "which is where this work started") {
 		t.Errorf("round one's prompt names no change for a tree claimed and finished at the same commit:\n%s", prompt)
 	}
 
@@ -874,7 +924,7 @@ func TestClaimRecordsTheTreeTheWorkStartsFrom(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("re-dispatch: %v", err)
 	}
-	second := fake.started[len(fake.started)-1].Prompt
+	second := fake.prompt(len(fake.started) - 1)
 	if !strings.Contains(second, "git diff "+head+".."+next) {
 		t.Errorf("round two's prompt does not span the claim's tree to the new one:\n%s", second)
 	}

@@ -22,18 +22,25 @@ import (
 // way to tell a dead agent from a slow one is to ask the launcher — once per
 // listing, not once per row.
 type Launcher interface {
+	// Start makes the pane and starts the agent in it, and stops there: fs records
+	// the launch before the agent is told what to do, so the record exists before
+	// the work the record describes. A launcher that delivered the prompt here
+	// would return only once the agent had finished its turn, and a round that
+	// ends inside that turn closes before its own launch row is written.
 	Start(LaunchSpec) (Handle, error)
+	// Prompt hands the agent its work. Its failure is not a verdict: an agent that
+	// never reads the prompt never claims, and the round's lease decides what
+	// happens next.
+	Prompt(Handle, string) error
 	List() (map[string]string, error)
 	Close(Handle) error
 }
 
-// LaunchSpec is one agent to start: who it claims as, where it works, and what it
-// is told.
+// LaunchSpec is one agent to start: who it claims as and where it works.
 type LaunchSpec struct {
-	Name   string
-	Kind   string
-	Dir    string
-	Prompt string
+	Name string
+	Kind string
+	Dir  string
 }
 
 // Handle is what a launcher returns and what a later Status or Close needs.
@@ -48,14 +55,6 @@ const (
 	StatusWorking = "working"
 	StatusIdle    = "idle"
 	StatusGone    = "gone"
-)
-
-// Launch outcomes recorded on the launch row. "started" is a launch fs accepted;
-// "unconfirmed" is one where no signal arrived in the window, so the record says
-// what fs knows rather than what it hoped.
-const (
-	OutcomeStarted     = "started"
-	OutcomeUnconfirmed = "unconfirmed"
 )
 
 // dispatchPoll is how often the waiting dispatcher re-reads the store. The
@@ -168,25 +167,23 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 	}
 	var previous *PriorLaunch
 	if prev, ok := latestLaunch(rows, task.Tid); ok {
-		if prev.Outcome == OutcomeUnconfirmed {
-			// A launch nobody saw the agent take is not a worker. The no-retry rule
-			// is about a launcher that fails, not an agent that never woke, so a
-			// re-dispatch is the recovery — and it names the attempt it replaces.
-			previous = &PriorLaunch{
-				Session: prev.Session, Pane: prev.Pane,
-				At: prev.At.UTC().Format(time.RFC3339),
-			}
-		} else {
-			// A row and a clock cannot tell a dead agent from a slow one: a lapsed
-			// lease means the session stopped writing, and silence is not death. Ask.
-			live, err := l.List()
-			if err != nil {
-				return DispatchResult{}, fmt.Errorf("cannot see the agents already running (%w); refusing to start a second one for %s", err, task.Tid)
-			}
-			if status, alive := live[prev.Pane]; alive {
-				return DispatchResult{}, fmt.Errorf("task %s is already being worked on by session %s (agent %s, pane %s, %s); it is alive even if its lease lapsed — run fs reap or wait for it to finish",
-					task.Tid, prev.Session, prev.Name, prev.Pane, status)
-			}
+		// A row and a clock cannot tell a dead agent from a slow one: a lapsed lease
+		// means the session stopped writing, and silence is not death. The launcher
+		// is the one party that can answer, and it answers the same question for
+		// every earlier launch: is that pane still there? Gone is the recovery the
+		// no-retry rule leaves open — the rule is about a launcher that fails, not
+		// an agent that never woke — and the replacement names the attempt it ends.
+		live, err := l.List()
+		if err != nil {
+			return DispatchResult{}, fmt.Errorf("cannot see the agents already running (%w); refusing to start a second one for %s", err, task.Tid)
+		}
+		if status, alive := live[prev.Pane]; alive {
+			return DispatchResult{}, fmt.Errorf("task %s is already being worked on by session %s (agent %s, pane %s, %s); it is alive even if its lease lapsed — run fs reap or wait for it to finish",
+				task.Tid, prev.Session, prev.Name, prev.Pane, status)
+		}
+		previous = &PriorLaunch{
+			Session: prev.Session, Pane: prev.Pane,
+			At: prev.At.UTC().Format(time.RFC3339),
 		}
 	}
 	var dir, repo string
@@ -211,7 +208,7 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 	name := dispatchName(task.Tid, now)
 	prompt := dispatchPrompt(task, in.Project, sid, dir, s.Path(), reviewInputOf(rows, ix, now, task))
 
-	handle, err := l.Start(LaunchSpec{Name: name, Kind: in.Kind, Dir: dir, Prompt: prompt})
+	handle, err := l.Start(LaunchSpec{Name: name, Kind: in.Kind, Dir: dir})
 	if err != nil {
 		if created {
 			// Nothing ever ran in the directory fs just made, and a refusal must not
@@ -221,35 +218,47 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 		return DispatchResult{}, fmt.Errorf("launcher refused to start %s: %w", task.Tid, err)
 	}
 
-	outcome := OutcomeStarted
+	extra, err := json.Marshal(launchExtra{
+		Task: task.Tid, Session: sid, Kind: in.Kind, Role: task.Kind,
+		Pane: handle.Pane, Name: handle.Name, Dir: dir, At: now.UTC(),
+		CallerPane: in.Caller, Worktree: created,
+	})
+	if err != nil {
+		_ = l.Close(handle)
+		return DispatchResult{}, err
+	}
+	// The launch row lands before the agent is told what to do. Written after the
+	// prompt it would be written after whatever the agent did with it — and a round
+	// can end inside that turn, which leaves the close and the reap looking for a
+	// launch that does not exist yet. The row says only that fs started this pane:
+	// whether the agent woke is the launcher's answer, asked when it matters, and
+	// not a fact this record could hold before the window it would describe.
+	if err := s.PutLaunch(scope, task.Tid, sid, fmt.Sprintf("started %s for %s", in.Kind, task.Tid), string(extra)); err != nil {
+		// The agent is running and fs cannot say so. Closing it is the honest move:
+		// a process fs cannot account for is exactly what reap exists to prevent.
+		_ = l.Close(handle)
+		return DispatchResult{}, err
+	}
+
+	// A prompt the launcher reports as failed is not a verdict, and the pane stays:
+	// herdr exits non-zero when an agent has not visibly started in time, which a
+	// real agent usually has not. An agent that truly never read it never claims,
+	// and the round's lease — not this call — decides what happens to the pane.
+	_ = l.Prompt(handle, prompt)
+
 	unconfirmed := false
 	var waitErr error
 	if window := in.Wait; window > 0 {
 		took, err := waitForAgent(s, scope, task.Tid, sid, window)
 		switch {
 		case err != nil:
-			unconfirmed, outcome = true, OutcomeUnconfirmed
+			unconfirmed = true
 			waitErr = fmt.Errorf("cannot read the store while waiting for session %s (pane %s): %w", sid, handle.Pane, err)
 		case !took:
-			unconfirmed, outcome = true, OutcomeUnconfirmed
+			unconfirmed = true
 			waitErr = fmt.Errorf("session %s did not take task %s within %s (pane %s); the pane is left open",
 				sid, task.Tid, window, handle.Pane)
 		}
-	}
-
-	extra, err := json.Marshal(launchExtra{
-		Task: task.Tid, Session: sid, Kind: in.Kind, Role: task.Kind,
-		Pane: handle.Pane, Name: handle.Name, Dir: dir, At: now.UTC(), Outcome: outcome,
-		CallerPane: in.Caller, Worktree: created,
-	})
-	if err != nil {
-		return DispatchResult{}, err
-	}
-	if err := s.PutLaunch(scope, task.Tid, sid, fmt.Sprintf("%s %s for %s", outcome, in.Kind, task.Tid), string(extra)); err != nil {
-		// The agent is running and fs cannot say so. Closing it is the honest move:
-		// a process fs cannot account for is exactly what reap exists to prevent.
-		_ = l.Close(handle)
-		return DispatchResult{}, err
 	}
 	if waitErr != nil {
 		return DispatchResult{}, waitErr
@@ -563,7 +572,6 @@ type launchExtra struct {
 	Name    string    `json:"name,omitempty"`
 	Dir     string    `json:"dir"`
 	At      time.Time `json:"at"`
-	Outcome string    `json:"outcome,omitempty"`
 	// CallerPane is the pane that asked for the launch. Empty when no caller was
 	// named: fs never invents one.
 	CallerPane string `json:"caller_pane,omitempty"`

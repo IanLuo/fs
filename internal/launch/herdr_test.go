@@ -31,23 +31,23 @@ func stub(t *testing.T, answers map[string]string, fail map[string]error) *[][]s
 	return &calls
 }
 
-// TestStartSplitsStartsThenPrompts: three calls, in that order, with the directory
-// and the prompt carried through. The prompt is last because an agent that is not
-// yet running cannot be told anything.
-func TestStartSplitsStartsThenPrompts(t *testing.T) {
+// TestStartSplitsAndStartsWithoutThePrompt: two calls, in that order, and no third.
+// The prompt is a separate call because fs writes the launch row between them, so
+// the row exists before the agent can do anything the row would describe.
+func TestStartSplitsAndStartsWithoutThePrompt(t *testing.T) {
 	calls := stub(t, map[string]string{
 		"pane split": `{"result":{"pane":{"pane_id":"w1:p9"}}}`,
 	}, nil)
 
-	h, err := Herdr{}.Start(coord.LaunchSpec{Name: "fs-abc-120000", Kind: "pi", Dir: "/tmp/x", Prompt: "do the work"})
+	h, err := Herdr{}.Start(coord.LaunchSpec{Name: "fs-abc-120000", Kind: "pi", Dir: "/tmp/x"})
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	if h.Pane != "w1:p9" || h.Name != "fs-abc-120000" || h.Dir != "/tmp/x" {
 		t.Errorf("handle = %+v, want the pane, name and directory fs asked for", h)
 	}
-	if len(*calls) != 3 {
-		t.Fatalf("made %d calls, want 3 (split, start, prompt)", len(*calls))
+	if len(*calls) != 2 {
+		t.Fatalf("made %d calls, want 2 (split, start): the prompt is a separate call", len(*calls))
 	}
 	split := strings.Join((*calls)[0], " ")
 	if !strings.Contains(split, "pane split") || !strings.Contains(split, "--cwd /tmp/x") || !strings.Contains(split, "--no-focus") {
@@ -57,7 +57,20 @@ func TestStartSplitsStartsThenPrompts(t *testing.T) {
 	if !strings.Contains(start, "agent start fs-abc-120000") || !strings.Contains(start, "--kind pi") || !strings.Contains(start, "--pane w1:p9") {
 		t.Errorf("start = %q", start)
 	}
-	prompt := (*calls)[2]
+}
+
+// TestPromptCarriesTheNameAndTheWork: the agent is addressed by the name fs started
+// it with, and the prompt reaches it whole.
+func TestPromptCarriesTheNameAndTheWork(t *testing.T) {
+	calls := stub(t, nil, nil)
+
+	if err := (Herdr{}).Prompt(coord.Handle{Pane: "w1:p9", Name: "fs-abc-120000"}, "do the work"); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("made %d calls, want 1", len(*calls))
+	}
+	prompt := (*calls)[0]
 	if len(prompt) < 5 || prompt[3] != "fs-abc-120000" || prompt[4] != "do the work" {
 		t.Errorf("prompt call does not carry the name and the prompt: %q", prompt)
 	}
@@ -72,7 +85,7 @@ func TestStartClosesThePaneItCouldNotStart(t *testing.T) {
 		"agent start fs-abc-120000 --kind pi --pane w1:p9": errors.New("no such kind"),
 	})
 
-	if _, err := (Herdr{}).Start(coord.LaunchSpec{Name: "fs-abc-120000", Kind: "pi", Dir: "/tmp/x", Prompt: "p"}); err == nil {
+	if _, err := (Herdr{}).Start(coord.LaunchSpec{Name: "fs-abc-120000", Kind: "pi", Dir: "/tmp/x"}); err == nil {
 		t.Fatal("a failed agent start was not reported")
 	}
 	last := strings.Join((*calls)[len(*calls)-1], " ")
