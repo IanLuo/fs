@@ -788,6 +788,7 @@ func TestDispatchPromptCarriesTheWorkUnderReview(t *testing.T) {
 		"the parser still accepts empty input; refuse it at the head of parse()",
 		"The previous round ended fail",
 		"The tree under review is bbb2222",
+		"git diff aaa1111..bbb2222",
 	} {
 		if !strings.Contains(second, want) {
 			t.Errorf("round two's prompt does not carry %q:\n%s", want, second)
@@ -795,5 +796,40 @@ func TestDispatchPromptCarriesTheWorkUnderReview(t *testing.T) {
 	}
 	if strings.Contains(second, "trust me") {
 		t.Errorf("round two's prompt quotes the developer's note:\n%s", second)
+	}
+}
+
+// TestDispatchPromptNamesTheRoundSFineCase: a developer that reports dev-done
+// again without committing changes no tree, and a reviewer told to diff two equal
+// commits would read an empty diff as a clean change. Say it plainly instead.
+func TestDispatchPromptSaysWhenNoCommitChanged(t *testing.T) {
+	s, now := open(t)
+	dev := add(t, s, "p")
+	claim(t, s, "p", "s-dev", dev.Tid)
+	review := addReview(t, s, "p", dev.Tid)
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: "aaa1111", Note: "ready"})
+	fake := &fakeLauncher{}
+	first, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
+	if err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	claim(t, s, "p", first.Session, review.Tid)
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: first.Session, Task: review.Tid, Role: "review",
+		State: "fail", Slot: "tests", Command: "true", Exit: exit(1), Digest: "aaa1111", Note: "no test covers this",
+	})
+	*now = now.Add(2 * memory.DefaultTTL)
+	claim(t, s, "p", "s-dev", dev.Tid)
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: "aaa1111", Note: "reported again"})
+	fake.status = map[string]string{}
+	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+		t.Fatalf("re-dispatch: %v", err)
+	}
+	second := fake.started[len(fake.started)-1].Prompt
+	if !strings.Contains(second, "no commit changed since") {
+		t.Errorf("round two's prompt does not say the tree is unchanged:\n%s", second)
+	}
+	if strings.Contains(second, "git diff aaa1111..aaa1111") {
+		t.Errorf("round two's prompt asks for a diff of a commit with itself:\n%s", second)
 	}
 }

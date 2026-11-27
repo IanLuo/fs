@@ -410,6 +410,7 @@ func standardLines(task Task) string {
 type reviewInput struct {
 	Goal    string // the development task's goal
 	Tree    string // the commit the developer finished, the one under review
+	Prev    string // the commit the round before this one was judged at
 	Verdict string // fail or blocked, the previous round's word
 	Note    string // the reason it gave, verbatim
 }
@@ -424,7 +425,13 @@ func reviewInputOf(rows []memory.Row, ix *memory.Index, now time.Time, task Task
 	ri := reviewInput{}
 	if dev, err := loadTask(rows, task.ParentDev); err == nil {
 		ri.Goal = dev.Goal
-		ri.Tree = newestDevDoneDigest(eventsFor(ix, dev.Tid, now))
+		dones := devDoneDigests(eventsFor(ix, dev.Tid, now))
+		if len(dones) > 0 {
+			ri.Tree = dones[0]
+		}
+		if len(dones) > 1 {
+			ri.Prev = dones[1]
+		}
 	}
 	for _, ev := range eventsFor(ix, task.Tid, now) {
 		if ev.Role == "review" && (ev.State == "fail" || ev.State == "blocked") {
@@ -433,6 +440,21 @@ func reviewInputOf(rows []memory.Row, ix *memory.Index, now time.Time, task Task
 		}
 	}
 	return ri
+}
+
+// devDoneDigests is every tree the developer reported finished, newest first. Two
+// of them are what a reviewer needs: the one under review, and the one the round
+// before it judged, because the difference between them is the round's change.
+func devDoneDigests(events []Evidence) []string {
+	var out []string
+	for _, ev := range events {
+		if ev.Role == "dev" && ev.State == "dev-done" {
+			if d := strings.TrimSpace(ev.Digest); d != "" {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
 }
 
 func dispatchPrompt(task Task, project, sid, dir string, path string, in reviewInput) string {
@@ -453,6 +475,11 @@ func dispatchPrompt(task Task, project, sid, dir string, path string, in reviewI
 		if in.Verdict != "" {
 			b.WriteString("The previous round ended " + in.Verdict + ", verbatim: " + in.Note + "\n")
 			b.WriteString("\nThat is the verdict a fresh reviewer reaches for itself: the fail note is what the developer was told to fix, not what you should conclude.\n")
+		}
+		if in.Prev != "" && in.Prev != in.Tree {
+			b.WriteString("This round's change is `git diff " + in.Prev + ".." + in.Tree + "` in this checkout: the last round judged " + in.Prev + " and the developer finished " + in.Tree + ".\n")
+		} else if in.Prev != "" {
+			b.WriteString("The developer finished " + in.Tree + " again: the last round judged the same tree, so no commit changed since. Say so if nothing did.\n")
 		}
 		b.WriteString("\n")
 	}
