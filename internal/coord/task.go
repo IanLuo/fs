@@ -140,17 +140,17 @@ func Add(s *memory.Store, in AddInput) (Task, error) {
 		if parent.done {
 			return Task{}, fmt.Errorf("%s is closed; re-work is a new task", parent.Tid)
 		}
-		// One open review without a verdict per development task. Review effort is
-		// the expensive part of a round, and two open reviews are two equally valid
-		// dispatch targets for one verdict: the second reviewer's completion is then
-		// refused for holding the wrong task. A review that has recorded a verdict
-		// has done its job, so the next round may have its own.
-		ix, now := memory.NewIndex(rows), s.Now()
+		// One review task per development task, for its life. A failed round does not
+		// open another: it reopens the same two tasks, so the second round's verdict
+		// lands on the review the first round used. Two reviews would be two equally
+		// valid dispatch targets for one verdict, and whichever answered second would
+		// leave its twin open forever — a closed one included, because a closed review
+		// has still answered for this work.
 		for _, t := range allTasks(rows) {
-			if t.ParentDev != parent.Tid || t.done || hasVerdict(ix, t.Tid, now) {
+			if t.ParentDev != parent.Tid {
 				continue
 			}
-			return Task{}, fmt.Errorf("%s already has an open review, %s, with no verdict yet: one round has one review — wait for its verdict, or review the work again in a new task once it has one", parent.Tid, t.Tid)
+			return Task{}, fmt.Errorf("%s already has its review, %s: a development task has one review for its life — a failed round reopens that review rather than opening a new one", parent.Tid, t.Tid)
 		}
 	}
 
@@ -325,23 +325,6 @@ func hasReviewTask(rows []memory.Row, devTid string) bool {
 			continue
 		}
 		if t.ParentDev == devTid {
-			return true
-		}
-	}
-	return false
-}
-
-// hasVerdict reports whether a review task carries a reviewer's verdict: a pass,
-// fail or blocked report from the review role. A review with no verdict is the
-// one ready signal a round has, and a second one would be a second review of the
-// same round. An answer to one of the three review questions is not a verdict on
-// the round: the declared checks decide that, so a slot answer is skipped here.
-func hasVerdict(ix *memory.Index, tid string, now time.Time) bool {
-	for _, ev := range eventsFor(ix, tid, now) {
-		if ev.Role != "review" || ev.Slot != "" {
-			continue
-		}
-		if ev.State == "pass" || ev.State == "fail" || ev.State == "blocked" {
 			return true
 		}
 	}
