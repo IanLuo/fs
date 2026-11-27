@@ -69,9 +69,10 @@ type Observed struct {
 	Fresh    bool       `json:"fresh"`
 }
 
-// The two positions a round can be stuck in between its steps. They are derived
-// from rows, never written: `awaiting-review` is development work reported done
-// with no review task, and `review-open` is review work with no verdict yet.
+// The two positions a round can wait in. They are derived from rows, never
+// written: `awaiting-review` is development work reported done with no review task
+// to take it, and `review-open` is a review that has not answered the round the
+// developer is in — no verdict, or a verdict older than the newest dev-done.
 const (
 	RoundAwaitingReview = "awaiting-review"
 	RoundReviewOpen     = "review-open"
@@ -82,10 +83,12 @@ type TaskStatus struct {
 	Task  string `json:"task"`
 	Kind  string `json:"kind"`
 	State string `json:"state"`
-	// RoundState is where the round stands between its steps, derived on every
-	// read: awaiting-review once the development work is reported done and no
-	// review task exists, review-open once a review task exists with no verdict.
-	// Empty at every other point. It is a new field rather than a new `state`
+	// RoundState is where the round waits, derived on every read: awaiting-review
+	// once the development work is reported done and no review task exists,
+	// review-open while the newest review of that work carries no answer newer than
+	// the dev-done. Empty once an answer is written — a pass hands the round to the
+	// gate, a negative verdict ends it — and empty before the work is reported. It
+	// is a new field rather than a new `state`
 	// value because `state` is the word callers act on: a task a caller sees as
 	// `open` must stay actable.
 	RoundState   string     `json:"round_state,omitempty"`
@@ -310,54 +313,97 @@ func statusOf(task Task, ix *memory.Index, now time.Time, launches map[string]la
 // this is what makes such a round visible when it exists anyway — a row written
 // before that refusal, which append-only records cannot rewrite.
 func roundStates(tasks []Task, ix *memory.Index, now time.Time) map[string]string {
-	verdict := map[string]bool{}
-	byParent := map[string][]Task{}
+	// Where a round stands is a comparison of two writes, not the existence of one:
+	// a verdict recorded before the developer reported again is history for the
+	// round the developer is in, so both sides are dated and the newer decides.
+	devDone := map[string]time.Time{} // development task → its newest dev-done
+	verdict := map[string]time.Time{} // review task → its newest decisive verdict
+	reviews := map[string][]string{}  // development task → its review tasks
 	for _, t := range tasks {
-		if t.done || t.ParentDev == "" {
+		if t.done {
 			continue
 		}
-		byParent[t.ParentDev] = append(byParent[t.ParentDev], t)
-		verdict[t.Tid] = hasVerdict(ix, t.Tid, now)
+		if t.ParentDev != "" {
+			reviews[t.ParentDev] = append(reviews[t.ParentDev], t.Tid)
+			verdict[t.Tid] = reviewedAt(eventsFor(ix, t.Tid, now))
+			continue
+		}
+		if at := doneAt(eventsFor(ix, t.Tid, now)); !at.IsZero() {
+			devDone[t.Tid] = at
+		}
 	}
+	// A round waits in exactly two places: for a review task to exist, and for its
+	// review to answer. Once an answer is written — pass or fail — nothing stands
+	// between steps, so nothing is named: on pass the gate is next, and a negative
+	// verdict ends the round and leaves the developer owing a fix.
 	out := map[string]string{}
 	for _, t := range tasks {
 		if t.done {
 			continue
 		}
 		if t.ParentDev != "" {
-			if !verdict[t.Tid] {
+			if waitsOnReview(devDone[t.ParentDev], verdict[t.Tid]) {
 				out[t.Tid] = RoundReviewOpen
 			}
 			continue
 		}
-		if newestReported(eventsFor(ix, t.Tid, now), "dev") != "dev-done" {
+		reported, ok := devDone[t.Tid]
+		if !ok {
 			continue
 		}
 		open := false
-		for _, r := range byParent[t.Tid] {
-			if !verdict[r.Tid] {
+		for _, rid := range reviews[t.Tid] {
+			if waitsOnReview(reported, verdict[rid]) {
 				open = true
 			}
 		}
-		if open {
+		switch {
+		case open:
 			out[t.Tid] = RoundReviewOpen
-		} else {
+		case len(reviews[t.Tid]) == 0:
 			out[t.Tid] = RoundAwaitingReview
 		}
 	}
 	return out
 }
 
-// newestReported is the newest report of one role, whatever its age. Where a
-// round stands is a fact about the record, not about liveness: a dev-done written
-// before a lease lapsed is still the round's last step.
-func newestReported(events []Evidence, role string) string {
+// waitsOnReview reports whether a round is still waiting on its review, given when
+// the development work was last reported finished and when the review last
+// answered. An answer recorded no earlier than the report it answers is that
+// report's answer, a tie included: two writes cannot be ordered beyond the clock,
+// and the verdict that was written decides the round either way.
+func waitsOnReview(reported, answered time.Time) bool {
+	return answered.IsZero() || answered.Before(reported)
+}
+
+// doneAt is when the development task last reported its work finished. It is the
+// newest such report whatever its age: where a round stands is a fact about the
+// record, not about liveness, so a dev-done written before a lease lapsed still
+// dates the step.
+func doneAt(events []Evidence) time.Time {
 	for _, ev := range events {
-		if ev.Role == role {
-			return ev.State
+		if ev.Role == "dev" && ev.State == "dev-done" && ev.At != nil {
+			return *ev.At
 		}
 	}
-	return ""
+	return time.Time{}
+}
+
+// reviewedAt is when a review last answered its round. An answer names a slot on a
+// report that answers all three, so an event carrying a slot is evidence about a
+// check, not the verdict; only the decisive states count.
+func reviewedAt(events []Evidence) time.Time {
+	for _, ev := range events {
+		if ev.Role != "review" || ev.Slot != "" {
+			continue
+		}
+		if ev.State == "pass" || ev.State == "fail" || ev.State == "blocked" {
+			if ev.At != nil {
+				return *ev.At
+			}
+		}
+	}
+	return time.Time{}
 }
 
 // observed picks the newest report of one kind and says whether it still stands.

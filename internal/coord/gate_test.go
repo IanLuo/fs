@@ -105,8 +105,50 @@ func TestRoundStateMarksAStalledRound(t *testing.T) {
 	// A verdict ends the wait; the round is no longer between two steps.
 	claim(t, s, "p", "s-rev", review.Tid)
 	report(t, s, coord.ReportInput{Project: "p", Session: "s-rev", Task: review.Tid, Role: "review", State: "fail", Note: "parser misses empty input"})
-	if got := round()[review.Tid]; got != "" {
-		t.Fatalf("round_state = %q, want empty once a verdict is recorded", got)
+	if got := round(); got[review.Tid] != "" || got[dev.Tid] != "" {
+		t.Fatalf("round_state = %v, want nothing on either task once a verdict is recorded: a"+
+			" negative verdict ends the round instead of leaving work between two steps", got)
+	}
+}
+
+// TestRoundStateWaitsAgainAfterAFailedRound: a fail ends the round but not the
+// work. The same two tasks go round again, so once the developer reports a new
+// commit the wait is a review again — the older verdict is history, not an answer
+// to a report it predates.
+func TestRoundStateWaitsAgainAfterAFailedRound(t *testing.T) {
+	s, now := open(t)
+	dev := add(t, s, "p")
+	review := addReview(t, s, "p", dev.Tid)
+	claim(t, s, "p", "s-dev", dev.Tid)
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: "aaa1111", Note: "ready"})
+	claim(t, s, "p", "s-rev", review.Tid)
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-rev", Task: review.Tid, Role: "review", State: "fail", Note: "the parser misses empty input"})
+
+	round := func() map[string]string {
+		t.Helper()
+		st, err := coord.Status(s, coord.StatusInput{Project: "p"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, task := range st.Projects[0].Tasks {
+			out[task.Task] = task.RoundState
+		}
+		return out
+	}
+	if got := round(); got[dev.Tid] != "" || got[review.Tid] != "" {
+		t.Fatalf("round_state = %v after the fail, want empty on both", got)
+	}
+
+	// A day later: the leases have lapsed, the developer has fixed the parser and
+	// reports the new commit on the same task.
+	s.Clock = func() time.Time { return now.Add(24 * time.Hour) }
+	claim(t, s, "p", "s-dev", dev.Tid)
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: "bbb2222", Note: "empty input handled"})
+
+	if got := round(); got[dev.Tid] != coord.RoundReviewOpen || got[review.Tid] != coord.RoundReviewOpen {
+		t.Fatalf("round_state = %v, want %q on both: the older verdict answered the older commit",
+			got, coord.RoundReviewOpen)
 	}
 }
 
