@@ -43,8 +43,9 @@ func scratch(t *testing.T) {
 
 // stubLauncher answers as herdr would, with no process and no PATH lookup.
 type stubLauncher struct {
-	live    map[string]string // pane -> working|idle
-	panes   map[string]string // name -> pane, for the handles it issued
+	live    map[string]string           // pane -> working|idle
+	panes   map[string]string           // name -> pane, for the handles it issued
+	specs   map[string]coord.LaunchSpec // name -> what fs asked for
 	closed  []string
 	onStart func(coord.LaunchSpec, string) // what the prompted agent does, if anything
 	prompts map[string]string              // agent name → the work it was handed
@@ -53,6 +54,10 @@ type stubLauncher struct {
 func (l *stubLauncher) Start(spec coord.LaunchSpec) (coord.Handle, error) {
 	pane := "w1:" + spec.Name
 	l.panes[spec.Name] = pane
+	if l.specs == nil {
+		l.specs = map[string]coord.LaunchSpec{}
+	}
+	l.specs[spec.Name] = spec
 	l.live[pane] = coord.StatusWorking
 	return coord.Handle{Pane: pane, Name: spec.Name, Dir: spec.Dir}, nil
 }
@@ -63,11 +68,7 @@ func (l *stubLauncher) Prompt(h coord.Handle, prompt string) error {
 	}
 	l.prompts[h.Name] = prompt
 	if l.onStart != nil {
-		for name, pane := range l.panes {
-			if pane == h.Pane {
-				l.onStart(coord.LaunchSpec{Name: name, Kind: h.Name, Dir: h.Dir}, prompt)
-			}
-		}
+		l.onStart(l.specs[h.Name], prompt)
 	}
 	return nil
 }
@@ -978,7 +979,8 @@ func TestStatusCarriesTheCallerPane(t *testing.T) {
 
 // TestDispatchRefusesAnAgentThatNeverTakesThePrompt: a pane and a printed ok is
 // not evidence the agent woke. The refusal exits non-zero, names the pane and the
-// session, records an unconfirmed launch, and leaves the pane open.
+// session, and leaves the pane open — and the launch row is there either way,
+// because it is written before the agent is told anything.
 func TestDispatchRefusesAnAgentThatNeverTakesThePrompt(t *testing.T) {
 	scratch(t)
 	stub := launcher.(*stubLauncher)
@@ -991,7 +993,7 @@ func TestDispatchRefusesAnAgentThatNeverTakesThePrompt(t *testing.T) {
 	}
 	// A launch nobody saw start still has a caller waiting, so it is recorded.
 	if got, ok := latestLaunchCaller(t, tid); !ok || got != "w1:waiting" {
-		t.Errorf("unconfirmed launch caller_pane = %q (present %v), want w1:waiting", got, ok)
+		t.Errorf("launch caller_pane = %q (present %v), want w1:waiting", got, ok)
 	}
 	msg, _ := env["error"].(string)
 	if strings.Contains(msg, "\n") {
@@ -1026,10 +1028,7 @@ func TestDispatchWaitsForTheClaimingAgent(t *testing.T) {
 		sid := promptSession(t, prompt)
 		mustOK(t, "claim", "--project", "p", "--session", sid, "--task", tid)
 	}
-	started := mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--wait-seconds", "2")
-	if started["unconfirmed"] != false {
-		t.Errorf("a claimed task reads unconfirmed: %v", started)
-	}
+	mustOK(t, "dispatch", "--project", "p", "--task", tid, "--dir", t.TempDir(), "--wait-seconds", "2")
 	if n := len(launchRowsFor(t, tid)); n != 1 {
 		t.Errorf("%d launch rows, want 1", n)
 	}
@@ -1047,7 +1046,7 @@ func TestDispatchReturnsByDefault(t *testing.T) {
 	if elapsed := time.Since(begin); elapsed > 2*time.Second {
 		t.Errorf("dispatch took %s without being asked to wait", elapsed)
 	}
-	if data["unconfirmed"] != false {
+	if _, ok := data["unconfirmed"]; ok {
 		t.Errorf("dispatch claims a confirmation it never sought: %v", data)
 	}
 	if n := len(launchRowsFor(t, tid)); n != 1 {

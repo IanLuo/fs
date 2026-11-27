@@ -72,8 +72,9 @@ var helpBlocks = []struct{ name, block string }{
                                      launch and returns. A launcher that fails is
                                      a refusal, never a retry. --wait-seconds asks
                                      fs to stay while the agent claims the task or
-                                     reports, and a launch nobody saw take the
-                                     task is marked unconfirmed.
+                                     reports. A window that expires without one
+                                     is a refusal naming the pane and the session;
+                                     the launch itself is always recorded.
                                      --worktree is for a review task: fs reads
                                      the developer's dev-done digest and makes
                                      the reviewer's checkout with git worktree

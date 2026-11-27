@@ -40,10 +40,9 @@ func (h Herdr) bin() string {
 	return "herdr"
 }
 
-// Start splits a pane, starts the agent in it, and hands it the prompt.
-//
-// The prompt is not delivered here: fs records the launch between the two calls, so
-// the row exists before the agent can do anything it would describe. See Prompt.
+// Start splits a pane and starts the agent in it. The prompt is not delivered here:
+// fs records the launch between the two calls, so the row exists before the agent
+// can do anything a row would describe. See Prompt.
 func (h Herdr) Start(spec coord.LaunchSpec) (coord.Handle, error) {
 	bin := h.bin()
 	out, err := run(bin, "pane", "split", "--current", "--direction", "down", "--cwd", spec.Dir, "--no-focus")
@@ -79,8 +78,8 @@ func (h Herdr) Start(spec coord.LaunchSpec) (coord.Handle, error) {
 // lease decides, and killing the pane here would discard a reviewer that was merely
 // slow to draw.
 func (h Herdr) Prompt(handle coord.Handle, prompt string) error {
-	_, _ = run(h.bin(), "agent", "prompt", handle.Name, prompt, "--wait", "--timeout", "30000")
-	return nil
+	_, err := run(h.bin(), "agent", "prompt", handle.Name, prompt, "--wait", "--timeout", "30000")
+	return err
 }
 
 // List reports every live agent herdr knows, by pane. One call answers for a whole

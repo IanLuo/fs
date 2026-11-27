@@ -105,30 +105,31 @@ type DispatchResult struct {
 	Prompt  string `json:"prompt"`
 	// CallerPane is who asked for this launch, when it was known. A finished
 	// round can then be addressed to the pane that is waiting for it.
-	CallerPane string `json:"caller_pane,omitempty"`
-	// Unconfirmed is true when fs did not see the agent take the task: a
-	// --no-wait launch, which returns without looking.
-	Unconfirmed bool         `json:"unconfirmed"`
-	Previous    *PriorLaunch `json:"previous,omitempty"`
+	CallerPane string       `json:"caller_pane,omitempty"`
+	Previous   *PriorLaunch `json:"previous,omitempty"`
 }
 
-// Dispatch starts one agent for one task. fs chooses the session id, hands it to
-// the agent in the prompt, waits for the agent to take the task, and records what
-// happened.
+// Dispatch starts one agent for one task. fs chooses the session id, records the
+// launch, hands the agent its work, and — only if asked — waits to see it take the
+// task.
 //
-// The order matters and is the reason the record is worth having:
+// The order matters more than anything else here:
 //
 //  1. Read only: does the task exist, is it closed, does it have a live holder, is
 //     the agent already launched for it still running, is there a directory to
 //     work in? All refusals happen here, before anything is started, so a typo
 //     cannot leave an orphan pane behind.
-//  2. Start the agent. A failure here is reported and not retried.
-//  3. Wait for one of two signals from that session: the task is claimed by it, or
-//     any evidence arrives from it. A pane that exists is not evidence that the
-//     agent took the prompt, so a launch is only successful once a row says so.
-//  4. Record `launch:<tid>:<sid>` with the kind, the pane, the directory and the
-//     outcome. On a timeout the outcome is unconfirmed, the pane stays open (a
-//     slow start must not be killed), and the dispatch is a refusal.
+//  2. Start the agent, and stop: a pane with an agent in it and nothing asked of
+//     it yet. A failure here is reported and not retried.
+//  3. Record `launch:<tid>:<sid>`: the kind, the pane, the directory, the time and
+//     the session id. Before the prompt, because delivering the prompt returns
+//     only when the agent's turn ends, and a round can close inside that turn —
+//     it would then close before the launch it needs to clean up existed.
+//  4. Hand over the prompt. A refusal from the launcher is a hint, not a verdict.
+//  5. If a window was asked for, watch for one of two signals from that session:
+//     the task claimed by it, or any evidence from it. A pane that exists is not
+//     evidence that the agent took the prompt. Expiry leaves the pane open — a slow
+//     start must not be killed — and is a refusal naming the pane and the session.
 //
 // The agent claims itself, under the id in the prompt, so the bind is still the
 // agent's own write: fs starts the process, it does not claim on the agent's
@@ -246,27 +247,22 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 	// and the round's lease — not this call — decides what happens to the pane.
 	_ = l.Prompt(handle, prompt)
 
-	unconfirmed := false
-	var waitErr error
+	// A window is a question, and the answer is this dispatch or a refusal. The row
+	// written above already holds what fs knows regardless of how it went.
 	if window := in.Wait; window > 0 {
 		took, err := waitForAgent(s, scope, task.Tid, sid, window)
 		switch {
 		case err != nil:
-			unconfirmed = true
-			waitErr = fmt.Errorf("cannot read the store while waiting for session %s (pane %s): %w", sid, handle.Pane, err)
+			return DispatchResult{}, fmt.Errorf("cannot read the store while waiting for session %s (pane %s): %w", sid, handle.Pane, err)
 		case !took:
-			unconfirmed = true
-			waitErr = fmt.Errorf("session %s did not take task %s within %s (pane %s); the pane is left open",
+			return DispatchResult{}, fmt.Errorf("session %s did not take task %s within %s (pane %s); the pane is left open",
 				sid, task.Tid, window, handle.Pane)
 		}
-	}
-	if waitErr != nil {
-		return DispatchResult{}, waitErr
 	}
 	return DispatchResult{
 		Task: task.Tid, Kind: in.Kind, Session: sid,
 		Pane: handle.Pane, Name: handle.Name, Dir: dir, Prompt: prompt,
-		CallerPane: in.Caller, Unconfirmed: unconfirmed, Previous: previous,
+		CallerPane: in.Caller, Previous: previous,
 	}, nil
 }
 

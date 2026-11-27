@@ -16,14 +16,15 @@ no event ledger.
 ## Verbs
 
 ```text
-fs add    --project P --goal G --check C [--check C]... [--path DIR] [--review-of TID]
+fs add    --project P --goal G --check C [--check C]...
+          (--spec DOC [--ac AC]... | --none WHY) [--path DIR] [--review-of TID]
 fs claim  --project P --session S [--task TID]
 fs report --project P --session S --task TID --state S [--role dev|review|runtime]
           [--command C --exit N] [--digest D] [--note TEXT]
           [--slot spec|tests|regression] [--none '<why>']
 fs done   --project P --session S --task TID [--note TEXT]
 fs dispatch --project P --task TID [--kind pi|claude|codex] [--dir DIR]
-            [--worktree] [--wait-seconds N] [--no-wait]
+            [--worktree] [--wait-seconds N]
 fs path   --project P --path DIR
 fs reap   [--project P]
 fs status [--project P] [--session S] [--format json|table]
@@ -139,8 +140,7 @@ What each verb writes:
 ### Dispatch and reap
 
 `fs dispatch` is a convenience, not a scheduler: it starts **one** agent for **one**
-task, waits for that agent to take it, and returns. There is no retry, no
-restart-on-crash and no fallback launcher.
+task and returns. There is no retry, no restart-on-crash and no fallback launcher.
 
 ```text
 read only ──► refuse if: task closed · live holder · its agent still running · no directory
@@ -152,19 +152,26 @@ read only ──► refuse if: task closed · live holder · its agent still run
 start one agent (one launcher call) ──► failure = refusal, nothing else happens
      │
      ▼
-wait up to --wait-seconds (60 by default) for that session to claim the task
-     │                                        or write any evidence
-     ├── signal seen ──► write launch:<tid>:<sid> with outcome started ──► ok
+write launch:<tid>:<sid> ──► before the prompt: the record precedes the work it describes
      │
-     └── no signal ────► write launch:<tid>:<sid> with outcome unconfirmed
-                          ──► exit non-zero, name the pane and the session, leave the pane open
+     ▼
+hand over the prompt ──► a refused prompt is a hint, never a verdict
+     │
+     ▼
+--wait-seconds N: wait for that session to claim the task, or write any evidence
+     ├── signal seen ──► ok
+     │
+     └── window expires ──► exit non-zero, name the pane and the session, leave the pane open
 ```
 
-A pane that exists is not proof the agent read its prompt. So the launch row says
-`unconfirmed` when nothing came back, and a re-dispatch of that task is allowed —
-the no-retry rule is about a broken launcher, not an agent that never woke. Use
-`--no-wait` for the old fire-and-forget behaviour; the output then marks the launch
-`unconfirmed`.
+A pane that exists is not proof the agent read its prompt, so dispatch does not wait
+unless a caller asks with `--wait-seconds`; the wait is opt-in and an expired window
+is a refusal. The record is written before the prompt because delivering it returns
+only when the agent's turn ends, and a round can close inside that turn — the close
+would then look for a launch that does not exist yet and leave its checkout behind.
+A re-dispatch is allowed once the launcher no longer lists the pane, is refused while
+it does, and names the attempt it replaces: the no-retry rule is about a broken
+launcher, not an agent that never woke.
 
 The agent gets a prompt that names the store (`MEMSTORE_DB`), the session id to
 claim as, and every declared check — because a new pane inherits the launcher's

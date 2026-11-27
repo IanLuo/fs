@@ -37,14 +37,11 @@ func TestDispatchWaitsForTheAgentToClaim(t *testing.T) {
 		}
 	}
 
-	got, err := coord.Dispatch(s, coord.DispatchInput{
+	_, err := coord.Dispatch(s, coord.DispatchInput{
 		Project: "p", Task: task.Tid, Dir: t.TempDir(), Wait: 2 * time.Second,
 	}, fake)
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
-	}
-	if got.Unconfirmed {
-		t.Error("a claimed task was reported unconfirmed")
 	}
 	if len(fake.started) != 1 {
 		t.Fatalf("started %d agents, want 1", len(fake.started))
@@ -70,14 +67,11 @@ func TestDispatchAcceptsEvidenceWithoutAClaim(t *testing.T) {
 		}
 	}
 
-	got, err := coord.Dispatch(s, coord.DispatchInput{
+	_, err := coord.Dispatch(s, coord.DispatchInput{
 		Project: "p", Task: task.Tid, Dir: t.TempDir(), Wait: 2 * time.Second,
 	}, fake)
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
-	}
-	if got.Unconfirmed {
-		t.Error("a session that wrote evidence was reported unconfirmed")
 	}
 }
 
@@ -114,15 +108,15 @@ func TestDispatchRefusesAnAgentThatNeverWakes(t *testing.T) {
 }
 
 // TestDispatchReturnsWithoutAWindow: dispatch does not wait unless the caller asks
-// for a window, and a launch it did not watch is `started`, not `unconfirmed`: fs
-// has no fact about the agent either way, and status is where that is asked.
+// for a window. A launch nobody watched says only that fs started a pane: whether
+// the agent woke is asked of the launcher, and status is where that is answered.
 func TestDispatchReturnsWithoutAWindow(t *testing.T) {
 	s, _ := open(t)
 	task := add(t, s, "p")
 	fake := &fakeLauncher{}
 
 	started := time.Now()
-	got, err := coord.Dispatch(s, coord.DispatchInput{
+	_, err := coord.Dispatch(s, coord.DispatchInput{
 		Project: "p", Task: task.Tid, Dir: t.TempDir(),
 	}, fake)
 	if err != nil {
@@ -130,9 +124,6 @@ func TestDispatchReturnsWithoutAWindow(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Errorf("dispatch without a window took %s", elapsed)
-	}
-	if got.Unconfirmed {
-		t.Error("a launch nobody waited on was marked unconfirmed: no window means no attempt to confirm")
 	}
 	if n := len(launchRows(t, s, "p")); n != 1 {
 		t.Errorf("%d launch rows, want 1", n)
@@ -174,7 +165,7 @@ func TestDispatchAllowsRedispatchOnceThePaneIsGone(t *testing.T) {
 		Project: "p", Task: task.Tid, Dir: t.TempDir(), Wait: 2 * time.Second,
 	}, fake)
 	if err != nil {
-		t.Fatalf("re-dispatch after an unconfirmed launch: %v", err)
+		t.Fatalf("re-dispatch after the pane went away: %v", err)
 	}
 	if second.Previous == nil {
 		t.Fatal("the re-dispatch did not name the earlier attempt")
