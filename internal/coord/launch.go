@@ -493,14 +493,21 @@ func dispatchPrompt(task Task, project, sid, dir string, path string, in reviewI
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("1. Claim your task: fs claim --project " + project + " --session " + sid + " --task " + task.Tid + "\n")
+	// The order is not in this message. It is in the rows, where a reader derives it
+	// instead of remembering it: the same question — what comes next — is asked of
+	// fs plan, so the prompt cannot drift from the rules the way a hand-written
+	// sequence does. What follows says what each verb means when the plan names it.
+	b.WriteString("1. Ask what to do next: fs plan --project " + project + " --session " + sid + "\n")
+	b.WriteString("   It answers from the rows: one command to run, or why there is nothing to run. Run that, then ask again — never two steps from one answer.\n")
+	b.WriteString("   The rest of this message says what each verb means when the plan names it. It is not a second order to follow.\n\n")
+	b.WriteString("2. Claim your task, when the plan says so: fs claim --project " + project + " --session " + sid + " --task " + task.Tid + "\n")
 	if task.Kind == "review" {
 		b.WriteString("You are the independent reviewer: you did not write this code and you do not have its author's context. Do not trust the task text; run the checks and decide.\n\n")
-		b.WriteString("2. Run every declared check yourself, exactly as declared:\n")
+		b.WriteString("3. Run every declared check yourself, exactly as declared:\n")
 		for _, c := range task.Checks {
 			b.WriteString("   - " + c + "\n")
 		}
-		b.WriteString("\n3. Record each run as you finish it, with its real exit code, against the commit you are reviewing:\n")
+		b.WriteString("\n4. Record each run as you finish it, with its real exit code, against the commit you are reviewing:\n")
 		b.WriteString("   fs report --project " + project + " --session " + sid + " --task " + task.Tid +
 			" --role review --state pass --command '<the exact command>' --exit <exit code> --digest '<the commit under review>'\n")
 		b.WriteString("   Use --state fail when the exit was non-zero. Never report a check you did not run.\n")
@@ -508,33 +515,33 @@ func dispatchPrompt(task Task, project, sid, dir string, path string, in reviewI
 		// The three questions, one line each, matched to the three slots: the close
 		// refuses until each has a passing answer at the reviewed commit, and the
 		// reviewer chooses the command that answers it.
-		b.WriteString("4. Answer the three questions the close asks, one --slot each, at the same digest. No answer, no close:\n")
+		b.WriteString("5. Answer the three questions the close asks, one --slot each, at the same digest. No answer, no close:\n")
 		b.WriteString("   spec        are the specs honoured? run the project's own spec check (observe, a test named for an acceptance criterion, or a demo script); when no spec governs this change, record the gap: --slot spec --none '<why>'\n")
 		b.WriteString("   tests       are the code and tests good? the declared checks above, plus scripts/changed-needs-test.sh <parent commit>: it exits non-zero when the change touches a non-test .go file and no test file, and prints one line to paste into --note\n")
 		b.WriteString("   regression  did this change break anything? go test -race ./... or the project's end-to-end suite, or the change's own test at the parent commit (it must fail there) and at this one (it must pass)\n")
 		b.WriteString("   fs report --project " + project + " --session " + sid + " --task " + task.Tid +
 			" --slot spec|tests|regression --state pass --command '<what answered it>' --exit 0 --digest '<the commit under review>' --note '<one line>'\n\n")
-		b.WriteString("5. While you still have reading to do, keep the lease alive: " +
+		b.WriteString("6. While you still have reading to do, keep the lease alive: " +
 			"fs report --project " + project + " --session " + sid + " --task " + task.Tid +
 			" --role review --state progress --note reviewing, at least every 90 s.\n")
 		b.WriteString("   If a write is refused because the lease expired, re-run the claim with this same session id: it takes the next round and you can continue.\n\n")
-		b.WriteString("6. If every check passed and every question is answered: fs done --project " + project + " --session " + sid + " --task " + task.Tid + ", then stop.\n")
+		b.WriteString("7. If every check passed and every question is answered: fs done --project " + project + " --session " + sid + " --task " + task.Tid + ", then stop.\n")
 		b.WriteString("   Run it from the directory you reviewed in, not the developer's checkout: the gate refuses a signature made in the directory the developer recorded.\n")
 		b.WriteString("   If a check or a question failed: report --state fail with the --slot it answers and a --note saying what is wrong, then stop. Do not fix the code and do not run done: a fresh reviewer gets the next round.\n")
 		return b.String()
 	}
-	b.WriteString("2. Do the work.\n\n")
-	b.WriteString("3. Report as you go: fs report --project " + project + " --session " + sid + " --task " + task.Tid +
+	b.WriteString("3. Do the work.\n\n")
+	b.WriteString("4. Report as you go: fs report --project " + project + " --session " + sid + " --task " + task.Tid +
 		" --state progress --note '<where you are>' --digest '<what changed>'. This write is your lease: it lapses 120 s after your newest write, and if it lapses you may re-claim with this same session id.\n\n")
-	b.WriteString("4. Run the declared checks yourself before claiming done:\n")
+	b.WriteString("5. Run the declared checks yourself before claiming done:\n")
 	for _, c := range task.Checks {
 		b.WriteString("   - " + c + "\n")
 	}
-	b.WriteString("\n5. Create its review task; the handover below is refused until it exists: fs add --project " + project +
+	b.WriteString("\n6. Create its review task; the handover below is refused until it exists: fs add --project " + project +
 		" --goal 'review " + task.Tid + "' --review-of " + task.Tid + "\n\n")
-	b.WriteString("6. When the work is complete: fs report --project " + project + " --session " + sid + " --task " + task.Tid +
+	b.WriteString("7. When the work is complete: fs report --project " + project + " --session " + sid + " --task " + task.Tid +
 		" --state dev-done --digest '<commit>' --note '<what you changed>'. This does not complete the task, and it is refused without a --digest naming the commit you finished.\n\n")
-	b.WriteString("7. Then start the review, which is how your task can close: fs dispatch --project " + project +
+	b.WriteString("8. Then start the review, which is how your task can close: fs dispatch --project " + project +
 		" --task <the review task id> --worktree. You do not review your own work: the reviewer is a fresh session that runs the same checks.\n")
 	b.WriteString("   --worktree makes the reviewer's checkout at the commit you reported dev-done with and starts it there. A review dispatched into your own checkout is refused.\n")
 	return b.String()

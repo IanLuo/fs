@@ -148,6 +148,16 @@ func TestDispatchStartsOneAgentAndRecordsIt(t *testing.T) {
 	if addReviewAt < 0 || devDoneAt < 0 || addReviewAt > devDoneAt {
 		t.Errorf("prompt does not create the review task before the dev-done:\n%s", prompt)
 	}
+	// The order is derived, not recited: the first thing the prompt says is to ask
+	// the planner, and it says the list below is not a second order to follow.
+	planAt := strings.Index(prompt, "fs plan --project p --session "+got.Session)
+	claimAt := strings.Index(prompt, "fs claim")
+	if planAt < 0 || claimAt < 0 || planAt > claimAt {
+		t.Errorf("prompt does not ask the plan before naming the verbs:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "never two steps from one answer") {
+		t.Errorf("prompt does not forbid taking two steps from one plan:\n%s", prompt)
+	}
 	if !strings.Contains(prompt, "--state dev-done --digest") {
 		t.Errorf("dev prompt does not carry the digest a dev-done needs:\n%s", prompt)
 	}
