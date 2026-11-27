@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -124,7 +125,7 @@ func Claim(s *memory.Store, in ClaimInput) (Task, error) {
 		}
 
 		// Step 5 — the arbiter.
-		if err := s.PutClaim(scope, tid, in.Session, round+1); err != nil {
+		if err := s.PutClaim(scope, tid, in.Session, round+1, claimBase(task)); err != nil {
 			if errors.Is(err, memory.ErrDuplicate) {
 				continue
 			}
@@ -134,6 +135,26 @@ func Claim(s *memory.Store, in ClaimInput) (Task, error) {
 		return task, nil
 	}
 	return Task{}, fmt.Errorf("task %s: lost the claim three times to other sessions; nothing was held", in.Task)
+}
+
+// claimBase is the tree the work starts from: the checkout's HEAD, read as the
+// claim is written. It is the only moment fs can see that starting point without
+// asking the developer — by dev-done the change is committed and the start is
+// behind it — and a reviewer's diff needs both ends.
+//
+// Best effort by design. A claim is the hot safety path and a repository is not
+// its business: no path, a relative one, a directory that is not a repository or a
+// git that cannot answer leaves the base empty, and the round names no diff. An
+// empty base is a smaller loss than a claim refused over a missing git.
+func claimBase(task Task) string {
+	if task.Kind == KindReview || task.ProjectPath == "" || !filepath.IsAbs(task.ProjectPath) {
+		return ""
+	}
+	out, err := runGit(task.ProjectPath, "rev-parse", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }
 
 // eligible picks the oldest open task with no live claim. Selection is a read and

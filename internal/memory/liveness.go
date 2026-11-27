@@ -25,13 +25,19 @@ type claimExtra struct {
 	Session string `json:"session"`
 	Round   int    `json:"round"`
 	TTL     int    `json:"ttl_s"`
+	// Base is the tree the claim's checkout stood at, read when the claim was
+	// written. Empty when the task records no repository, so a round can have no
+	// base and say so; it is never a refusal.
+	Base string `json:"base,omitempty"`
 }
 
 // Claim is one task held at one round, with the facts liveness is computed from.
 type Claim struct {
-	Task      string
-	Session   string
-	Round     int
+	Task    string
+	Session string
+	Round   int
+	// Base is the tree the work started from, as the claim recorded it.
+	Base      string
 	TTL       time.Duration
 	At        time.Time
 	LastWrite time.Time
@@ -51,6 +57,7 @@ func (c Claim) Live(now time.Time) bool { return !now.After(c.Expires()) }
 // filters; this is the filter.
 type Index struct {
 	claims   map[string]Claim     // task → its highest round
+	starts   map[string]Claim     // task → its oldest claim, which holds the base
 	sessions map[string]time.Time // session → its newest write, whichever kind
 	binds    map[string]string    // session → the task it is spent on
 	events   map[string][]Row     // task → its report rows
@@ -63,6 +70,7 @@ type Index struct {
 func NewIndex(rows []Row) *Index {
 	ix := &Index{
 		claims:   make(map[string]Claim),
+		starts:   make(map[string]Claim),
 		sessions: make(map[string]time.Time),
 		binds:    make(map[string]string),
 		events:   make(map[string][]Row),
@@ -87,6 +95,11 @@ func NewIndex(rows []Row) *Index {
 			}
 			if best, seen := ix.claims[c.Task]; !seen || c.Round > best.Round {
 				ix.claims[c.Task] = c
+			}
+			// The oldest claim holds the work's start: a session that took over
+			// after a lapse began where the work began, not where it took over.
+			if old, seen := ix.starts[c.Task]; !seen || c.Round < old.Round {
+				ix.starts[c.Task] = c
 			}
 		case KindEvent:
 			tid, ok := ParseTask(r.OriginID)
@@ -138,6 +151,14 @@ func (ix *Index) Claim(tid string) (Claim, bool) {
 	return c, ok
 }
 
+// ClaimBase returns the tree the work started from: the base of the task's oldest
+// claim that recorded one. A round with no base — no repository, no git, or a task
+// written before the base was recorded — reads empty, and the difference a
+// reviewer is shown then has no starting point to name.
+func (ix *Index) ClaimBase(tid string) string {
+	return ix.starts[tid].Base
+}
+
 // Newest returns the timestamp of the newest row written by session sid: its
 // binding, its claim, or any report. Any write is the keepalive, so no row is
 // privileged and no separate heartbeat kind exists.
@@ -184,5 +205,5 @@ func claimOf(r Row) (Claim, bool) {
 	if ttl <= 0 {
 		ttl = DefaultTTL
 	}
-	return Claim{Task: tid, Session: ex.Session, Round: max(round, ex.Round), TTL: ttl, At: r.Ts}, true
+	return Claim{Task: tid, Session: ex.Session, Round: max(round, ex.Round), Base: ex.Base, TTL: ttl, At: r.Ts}, true
 }

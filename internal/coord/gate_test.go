@@ -585,7 +585,7 @@ func TestDoneRequiresADifferentSession(t *testing.T) {
 	dev := add(t, s, "p")
 	review := addReview(t, s, "p", dev.Tid)
 	claim(t, s, "p", "s-same", review.Tid)
-	if err := s.PutClaim(memory.Scope("p"), dev.Tid, "s-same", 1); err != nil {
+	if err := s.PutClaim(memory.Scope("p"), dev.Tid, "s-same", 1, ""); err != nil {
 		t.Fatalf("forge the reused identity's claim: %v", err)
 	}
 	runCheck(t, s, "p", "s-same", review.Tid, dev.Checks[0], 0)

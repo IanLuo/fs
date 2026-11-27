@@ -145,7 +145,7 @@ func TestLivenessIsDerivedFromRowTimestamps(t *testing.T) {
 	if err := s.PutBind(scope, "s-1", "t-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutClaim(scope, "t-1", "s-1", 1); err != nil {
+	if err := s.PutClaim(scope, "t-1", "s-1", 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := s.Rows(scope)
@@ -222,4 +222,35 @@ func mustRows(t *testing.T, s *memory.Store, scope string) []memory.Row {
 		t.Fatalf("rows: %v", err)
 	}
 	return rows
+}
+
+// TestClaimBaseIsTheOldestClaimsTree: the base belongs to the round the work
+// started in, so a session that took over after a lapse inherits the start it did
+// not choose. A later claim naming a different tree does not move it.
+func TestClaimBaseIsTheOldestClaimsTree(t *testing.T) {
+	s := open(t)
+	scope := memory.Scope("p")
+	if err := s.PutClaim(scope, "t-1", "s-first", 1, "aaa1111"); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := s.PutClaim(scope, "t-1", "s-second", 2, "bbb2222"); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := s.PutClaim(scope, "t-2", "s-third", 1, ""); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	rows, err := s.Rows(scope)
+	if err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	ix := memory.NewIndex(rows)
+	if got := ix.ClaimBase("t-1"); got != "aaa1111" {
+		t.Errorf("ClaimBase(t-1) = %q, want the tree the work started from", got)
+	}
+	if got := ix.ClaimBase("t-2"); got != "" {
+		t.Errorf("ClaimBase(t-2) = %q, want empty for a claim that recorded none", got)
+	}
+	if got := ix.ClaimBase("t-none"); got != "" {
+		t.Errorf("ClaimBase(unknown) = %q, want empty", got)
+	}
 }

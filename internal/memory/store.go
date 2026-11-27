@@ -131,9 +131,10 @@ func (s *Store) PutBind(scope, sid, tid string) error {
 
 // PutClaim appends round round of task tid's claim, held by sid. A refusal here
 // is how the loser of a race learns it lost.
-func (s *Store) PutClaim(scope, tid, sid string, round int) error {
+func (s *Store) PutClaim(scope, tid, sid string, round int, base string) error {
 	extra, err := json.Marshal(claimExtra{
 		Task: tid, Session: sid, Round: round, TTL: int(DefaultTTL / time.Second),
+		Base: base,
 	})
 	if err != nil {
 		return err

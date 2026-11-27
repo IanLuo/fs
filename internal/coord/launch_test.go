@@ -1,6 +1,8 @@
 package coord_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -831,5 +833,66 @@ func TestDispatchPromptSaysWhenNoCommitChanged(t *testing.T) {
 	}
 	if strings.Contains(second, "git diff aaa1111..aaa1111") {
 		t.Errorf("round two's prompt asks for a diff of a commit with itself:\n%s", second)
+	}
+}
+
+// TestClaimRecordsTheTreeTheWorkStartsFrom: round one has no earlier round to
+// diff against, so fs reads the checkout's HEAD as the work is claimed — the only
+// moment the starting point is visible without asking the developer.
+func TestClaimRecordsTheTreeTheWorkStartsFrom(t *testing.T) {
+	gitEnv(t)
+	repo, head := newRepo(t)
+	s, now := open(t)
+	dev := devTaskIn(t, s, "p", repo)
+	claim(t, s, "p", "s-dev", dev.Tid)
+
+	if got := memory.NewIndex(rows(t, s, "p")).ClaimBase(dev.Tid); got != head {
+		t.Fatalf("the claim recorded base %q, want the checkout's HEAD %q", got, head)
+	}
+
+	// The reviewer of that work is told which two commits its change spans.
+	review := addReview(t, s, "p", dev.Tid)
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: head, Note: "ready"})
+	fake := &fakeLauncher{}
+	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	if prompt := fake.started[0].Prompt; !strings.Contains(prompt, "git diff "+head+".."+head) && !strings.Contains(prompt, "which is where this work started") {
+		t.Errorf("round one's prompt names no change for a tree claimed and finished at the same commit:\n%s", prompt)
+	}
+
+	// A commit's worth of work later, the diff is the claim's tree to the dev-done's.
+	if err := os.WriteFile(filepath.Join(repo, "second.txt"), []byte("two\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	gitRun(t, repo, "add", "second.txt")
+	gitRun(t, repo, "commit", "-q", "-m", "two")
+	next := gitRun(t, repo, "rev-parse", "HEAD")
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done", Digest: next, Note: "the fix"})
+	*now = now.Add(2 * memory.DefaultTTL) // the first launch's identity is derived from the clock
+	fake.status = map[string]string{}
+	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+		t.Fatalf("re-dispatch: %v", err)
+	}
+	second := fake.started[len(fake.started)-1].Prompt
+	if !strings.Contains(second, "git diff "+head+".."+next) {
+		t.Errorf("round two's prompt does not span the claim's tree to the new one:\n%s", second)
+	}
+}
+
+// TestClaimRecordsNoBaseWithoutARepository: recording the base is best effort. A
+// claim is the safety path, and a directory that is not a repository must cost it
+// nothing — the round simply names no diff.
+func TestClaimRecordsNoBaseWithoutARepository(t *testing.T) {
+	s, _ := open(t)
+	task, err := coord.Add(s, coord.AddInput{
+		NoSpec: noSpecFixture, Project: "p", Goal: "g", Checks: []string{"true"}, Path: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	claim(t, s, "p", "s-dev", task.Tid)
+	if got := memory.NewIndex(rows(t, s, "p")).ClaimBase(task.Tid); got != "" {
+		t.Fatalf("a claim in a directory that is not a repository recorded base %q, want none", got)
 	}
 }

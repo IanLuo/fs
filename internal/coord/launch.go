@@ -411,6 +411,7 @@ type reviewInput struct {
 	Goal    string // the development task's goal
 	Tree    string // the commit the developer finished, the one under review
 	Prev    string // the commit the round before this one was judged at
+	Start   string // the tree the work was claimed at, when this is round one
 	Verdict string // fail or blocked, the previous round's word
 	Note    string // the reason it gave, verbatim
 }
@@ -432,6 +433,7 @@ func reviewInputOf(rows []memory.Row, ix *memory.Index, now time.Time, task Task
 		if len(dones) > 1 {
 			ri.Prev = dones[1]
 		}
+		ri.Start = ix.ClaimBase(dev.Tid)
 	}
 	for _, ev := range eventsFor(ix, task.Tid, now) {
 		if ev.Role == "review" && (ev.State == "fail" || ev.State == "blocked") {
@@ -476,10 +478,22 @@ func dispatchPrompt(task Task, project, sid, dir string, path string, in reviewI
 			b.WriteString("The previous round ended " + in.Verdict + ", verbatim: " + in.Note + "\n")
 			b.WriteString("\nThat is the verdict a fresh reviewer reaches for itself: the fail note is what the developer was told to fix, not what you should conclude.\n")
 		}
-		if in.Prev != "" && in.Prev != in.Tree {
-			b.WriteString("This round's change is `git diff " + in.Prev + ".." + in.Tree + "` in this checkout: the last round judged " + in.Prev + " and the developer finished " + in.Tree + ".\n")
-		} else if in.Prev != "" {
-			b.WriteString("The developer finished " + in.Tree + " again: the last round judged the same tree, so no commit changed since. Say so if nothing did.\n")
+		// The change this round is judged on, named rather than guessed: the round's
+		// base is the previous round's tree after a verdict, and the tree the work
+		// was claimed at on round one. Neither is the developer's choice.
+		base := in.Prev
+		if base == "" {
+			base = in.Start
+		}
+		switch {
+		case base != "" && base != in.Tree && in.Prev != "":
+			b.WriteString("This round's change is `git diff " + base + ".." + in.Tree + "` in this checkout: the last round judged " + base + " and the developer finished " + in.Tree + ".\n")
+		case base != "" && base != in.Tree:
+			b.WriteString("This round's change is `git diff " + base + ".." + in.Tree + "` in this checkout: the work was claimed at " + base + " and the developer finished " + in.Tree + ".\n")
+		case base != "":
+			b.WriteString("The developer finished " + in.Tree + ", which is where this work started: no commit changed since, so say so rather than review an empty diff.\n")
+		default:
+			b.WriteString("No starting tree is on record for this round, so the change has no base fs can name: read the tree against the criteria and the declared checks.\n")
 		}
 		b.WriteString("\n")
 	}
