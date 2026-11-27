@@ -1,4 +1,4 @@
-<!-- specs:locked:8f933f7 2026-12-01 type=system-design -->
+<!-- specs:locked:cc3ea4e 2026-12-01 type=system-design -->
 
 ## Link contract
 - **upstream** (this doc relies on): .agents/specs/fs-rebuild.md
