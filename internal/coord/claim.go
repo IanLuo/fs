@@ -97,8 +97,16 @@ func Claim(s *memory.Store, in ClaimInput) (Task, error) {
 		if !isBound {
 			if err := s.PutBind(scope, in.Session, tid); err != nil {
 				if errors.Is(err, memory.ErrDuplicate) {
-					other, _ := ix.Binding(in.Session)
-					return Task{}, fmt.Errorf("session %s is already spent on task %s; one identity holds one task", in.Session, other)
+					// Losing the bind is how fs learns another write landed, so the
+					// index in hand is stale by construction: the binding is re-read to
+					// name the task, and a binding still unseen is reported unnamed
+					// rather than as task "".
+					if fresh, err := s.Rows(scope); err == nil {
+						if other, ok := memory.NewIndex(fresh).Binding(in.Session); ok {
+							return Task{}, fmt.Errorf("session %s is already spent on task %s; one identity holds one task", in.Session, other)
+						}
+					}
+					return Task{}, fmt.Errorf("session %s is already spent; one identity holds one task", in.Session)
 				}
 				return Task{}, err
 			}

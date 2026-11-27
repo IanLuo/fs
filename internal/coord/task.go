@@ -73,7 +73,10 @@ type Task struct {
 	done  bool
 }
 
-// taskExtra is a task row's extra: the four fields the design names, no more.
+// taskExtra is a task row's extra: what the task carries, and nothing that a row of
+// its own should hold. Every field here is written once at add time; state that
+// changes later — a claim, a report, a close — is a row of its own kind, because a
+// memstore row is never rewritten.
 type taskExtra struct {
 	Goal         string   `json:"goal"`
 	Checks       []string `json:"checks"`
