@@ -730,3 +730,70 @@ func TestDispatchPromptCarriesTheStandard(t *testing.T) {
 		t.Errorf("prompt does not carry the reason no document governs the change:\n%s", barePrompt)
 	}
 }
+
+// TestDispatchPromptCarriesTheWorkUnderReview: a reviewer is handed the work it is
+// judging and the tree it judges — the goal from the development task, the commit
+// the developer finished, and, from round two, the previous verdict verbatim. None
+// of it is the developer's own account: the design puts a fixed field list in the
+// prompt, never a conclusion someone else reached.
+func TestDispatchPromptCarriesTheWorkUnderReview(t *testing.T) {
+	s, now := open(t)
+	dev, err := coord.Add(s, coord.AddInput{
+		Project: "p", Goal: "make the parser refuse empty input", Checks: []string{"true"},
+		Spec: lockedDoc(t, "rules"), AC: []string{"AC1: empty input is refused"},
+	})
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	claim(t, s, "p", "s-dev", dev.Tid)
+	review := addReview(t, s, "p", dev.Tid)
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done",
+		Digest: "aaa1111", Note: "the developer's own conclusion, not evidence",
+	})
+	fake := &fakeLauncher{}
+	first, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
+	if err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	prompt := fake.started[0].Prompt
+	for _, want := range []string{"make the parser refuse empty input", "The tree under review is aaa1111"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("review prompt does not carry %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "the developer's own conclusion") {
+		t.Errorf("review prompt quotes the developer's conclusion:\n%s", prompt)
+	}
+
+	// Round two: the verdict the last round ended on, in the reviewer's own words.
+	claim(t, s, "p", first.Session, review.Tid)
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: first.Session, Task: review.Tid, Role: "review",
+		State: "fail", Slot: "tests", Command: "true", Exit: exit(1), Digest: "aaa1111",
+		Note: "the parser still accepts empty input; refuse it at the head of parse()",
+	})
+	*now = now.Add(2 * memory.DefaultTTL)
+	claim(t, s, "p", "s-dev", dev.Tid)
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done",
+		Digest: "bbb2222", Note: "fixed, trust me",
+	})
+	fake.status = map[string]string{}
+	if _, err := coord.Dispatch(s, coord.DispatchInput{NoWait: true, Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake); err != nil {
+		t.Fatalf("re-dispatch: %v", err)
+	}
+	second := fake.started[len(fake.started)-1].Prompt
+	for _, want := range []string{
+		"the parser still accepts empty input; refuse it at the head of parse()",
+		"The previous round ended fail",
+		"The tree under review is bbb2222",
+	} {
+		if !strings.Contains(second, want) {
+			t.Errorf("round two's prompt does not carry %q:\n%s", want, second)
+		}
+	}
+	if strings.Contains(second, "trust me") {
+		t.Errorf("round two's prompt quotes the developer's note:\n%s", second)
+	}
+}

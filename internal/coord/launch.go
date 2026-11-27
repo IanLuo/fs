@@ -214,7 +214,7 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 
 	sid := dispatchSession(task.Tid, now)
 	name := dispatchName(task.Tid, now)
-	prompt := dispatchPrompt(task, in.Project, sid, dir, s.Path())
+	prompt := dispatchPrompt(task, in.Project, sid, dir, s.Path(), reviewInputOf(rows, ix, now, task))
 
 	handle, err := l.Start(LaunchSpec{Name: name, Kind: in.Kind, Dir: dir, Prompt: prompt})
 	if err != nil {
@@ -404,7 +404,38 @@ func standardLines(task Task) string {
 	return b.String()
 }
 
-func dispatchPrompt(task Task, project, sid, dir string, path string) string {
+// reviewInput is what a reviewer is handed beyond the standard: the work it is
+// judging and the verdict the last round ended on. A fixed field list read from
+// rows — no transcript, and nothing the developer wrote about itself.
+type reviewInput struct {
+	Goal    string // the development task's goal
+	Tree    string // the commit the developer finished, the one under review
+	Verdict string // fail or blocked, the previous round's word
+	Note    string // the reason it gave, verbatim
+}
+
+// reviewInputOf assembles the reviewer's input from the rows the dispatch already
+// read. The tree and the verdict are facts some row carries; a review that has to
+// ask for them is a review that can get them wrong.
+func reviewInputOf(rows []memory.Row, ix *memory.Index, now time.Time, task Task) reviewInput {
+	if task.Kind != KindReview {
+		return reviewInput{}
+	}
+	ri := reviewInput{}
+	if dev, err := loadTask(rows, task.ParentDev); err == nil {
+		ri.Goal = dev.Goal
+		ri.Tree = newestDevDoneDigest(eventsFor(ix, dev.Tid, now))
+	}
+	for _, ev := range eventsFor(ix, task.Tid, now) {
+		if ev.Role == "review" && (ev.State == "fail" || ev.State == "blocked") {
+			ri.Verdict, ri.Note = ev.State, ev.Note
+			break
+		}
+	}
+	return ri
+}
+
+func dispatchPrompt(task Task, project, sid, dir string, path string, in reviewInput) string {
 	var b strings.Builder
 	if path != "" {
 		b.WriteString("Run this first, in every shell you use: export MEMSTORE_DB=" + path + "\n")
@@ -412,6 +443,19 @@ func dispatchPrompt(task Task, project, sid, dir string, path string) string {
 	}
 	b.WriteString("You are working in fs project " + project + ", in " + dir + ", as session " + sid + ".\n\n")
 	b.WriteString(standardLines(task))
+	if task.Kind == KindReview {
+		if in.Goal != "" {
+			b.WriteString("The work under review is " + task.ParentDev + ": " + in.Goal + "\n")
+		}
+		if in.Tree != "" {
+			b.WriteString("The tree under review is " + in.Tree + ": the checkout you are in stands at that commit, and every answer names it.\n")
+		}
+		if in.Verdict != "" {
+			b.WriteString("The previous round ended " + in.Verdict + ", verbatim: " + in.Note + "\n")
+			b.WriteString("\nThat is the verdict a fresh reviewer reaches for itself: the fail note is what the developer was told to fix, not what you should conclude.\n")
+		}
+		b.WriteString("\n")
+	}
 	b.WriteString("1. Claim your task: fs claim --project " + project + " --session " + sid + " --task " + task.Tid + "\n")
 	if task.Kind == "review" {
 		b.WriteString("You are the independent reviewer: you did not write this code and you do not have its author's context. Do not trust the task text; run the checks and decide.\n\n")
