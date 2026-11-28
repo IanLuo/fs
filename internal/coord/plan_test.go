@@ -240,6 +240,36 @@ func TestPlanDispatchesASecondReviewRound(t *testing.T) {
 	}
 }
 
+// TestPlanEndsTheRoundOnAFailedQuestion: the close refuses until all three questions
+// pass, so a question answered fail ends the round. A plan that read only overall
+// verdicts would leave the developer waiting on a review that has already answered.
+func TestPlanEndsTheRoundOnAFailedQuestion(t *testing.T) {
+	s, _ := open(t)
+	task := add(t, s, "p")
+	claim(t, s, "p", "s-dev", task.Tid)
+	reviewTask := addReview(t, s, "p", task.Tid)
+	devDone(t, s, "p", "s-dev", task.Tid)
+	claim(t, s, "p", "s-rev", reviewTask.Tid)
+	runCheck(t, s, "p", "s-rev", reviewTask.Tid, "go test ./...", 0)
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: "s-rev", Task: reviewTask.Tid, Role: "review",
+		State: "fail", Slot: "tests", Digest: fixtureDigest,
+		Note: "the new branch has no test",
+	})
+
+	got := plan(t, s, coord.StatusInput{Launcher: &fakeLauncher{}})
+	st := step(t, got, task.Tid)
+	if st.State != coord.PlanNeedsFix {
+		t.Fatalf("development step = %q, want %q", st.State, coord.PlanNeedsFix)
+	}
+	if !strings.Contains(st.Reason, "tests question") {
+		t.Errorf("reason = %q, want the question named", st.Reason)
+	}
+	if st := step(t, got, reviewTask.Tid); st.State != coord.PlanNeedsFix {
+		t.Fatalf("review step = %q, want %q", st.State, coord.PlanNeedsFix)
+	}
+}
+
 // TestPlanDropsARefusalForAnOlderTree: a refusal answers the tree the gate looked
 // at. After a new dev-done, the review goes out again rather than repeating a
 // sentence about code that has been replaced.

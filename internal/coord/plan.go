@@ -284,9 +284,10 @@ func reviewStep(step PlanStep, t Task, byTid map[string]Task, ix *memory.Index, 
 		step.Reason = "the gate declined to close: " + ev.Note
 		return step
 	}
-	if ev, ok := newestVerdict(events); ok && negativeState(ev.State) && answersCurrentTree(ev, treeAt) {
+	if ev, ok := newestNegative(events); ok && answersCurrentTree(ev, treeAt) {
 		step.State = PlanNeedsFix
-		step.Reason = fmt.Sprintf("this round ended in %s: the developer owes a fix, and this review is reopened with it", ev.State)
+		step.Reason = fmt.Sprintf("this round ended in %s%s: the developer owes a fix, and this review is reopened with it",
+			ev.State, question(ev))
 		return step
 	}
 	if alive && blind == "" {
@@ -350,12 +351,12 @@ func reviewsOf(tid string, byTid map[string]Task) []Task {
 // than the report it answers.
 func negativeAfter(reviews []Task, ix *memory.Index, now time.Time, reported time.Time) (string, bool) {
 	for _, r := range reviews {
-		ev, ok := newestVerdict(eventsFor(ix, r.Tid, now))
-		if !ok || !negativeState(ev.State) {
+		ev, ok := newestNegative(eventsFor(ix, r.Tid, now))
+		if !ok {
 			continue
 		}
 		if ev.At == nil || !ev.At.Before(reported) {
-			return ev.State, true
+			return ev.State + question(ev), true
 		}
 	}
 	return "", false
@@ -371,19 +372,27 @@ func answersCurrentTree(ev Evidence, treeAt time.Time) bool {
 	return !ev.At.Before(treeAt)
 }
 
-// newestVerdict is the newest decisive answer a review wrote. A slot answer is
-// evidence about a check, not a verdict, so it is skipped.
-func newestVerdict(events []Evidence) (Evidence, bool) {
+// newestNegative is the newest word that ended a round for the worse: a verdict,
+// or one review question answered fail or blocked. The question counts because the
+// close refuses until every one of the three passes, so a failed answer ends the
+// round as surely as a verdict does — and a plan that read only verdicts would leave
+// the developer waiting on a review that has already answered.
+func newestNegative(events []Evidence) (Evidence, bool) {
 	for _, ev := range events {
-		if ev.Role != "review" || ev.Slot != "" {
+		if ev.Role != "review" || !negativeState(ev.State) {
 			continue
 		}
-		switch ev.State {
-		case "pass", "fail", "blocked":
-			return ev, true
-		}
+		return ev, true
 	}
 	return Evidence{}, false
+}
+
+// question names the review question a word answered, when it answered one.
+func question(ev Evidence) string {
+	if ev.Slot == "" {
+		return ""
+	}
+	return " on the " + ev.Slot + " question"
 }
 
 // newestRefusal is the newest completion refusal, which is not a verdict: the gate
