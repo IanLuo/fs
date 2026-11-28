@@ -154,6 +154,16 @@ func (s *Store) PutPath(scope, project string, n int, text, extra string) error 
 	return s.put(scope, KindPath, PathKey(project, n), text, text, extra)
 }
 
+// PutPref appends one project-level preference: the ordered agent kinds a role is
+// tried with, whole. A preference is replaced by writing a later row, never by
+// editing one, so a reader that arrives mid-write sees one list or the other.
+func (s *Store) PutPref(scope, project, role string, n int, text, extra string) error {
+	if text == "" {
+		text = "pref"
+	}
+	return s.put(scope, KindPref, PrefKey(project, role, n), text, text, extra)
+}
+
 // PutLaunch appends the record that fs started an agent for tid under sid: what
 // kind, its pane, and the directory it works in. The row is the reason fs may
 // later close that pane and never another: it closes what it opened.

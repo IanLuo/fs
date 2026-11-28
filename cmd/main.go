@@ -1,4 +1,4 @@
-// Package main is the `fs` command: nine verbs over shared memstore, and no
+// Package main is the `fs` command: ten verbs over shared memstore, and no
 // policy of its own.
 //
 // This layer owns flags, the JSON envelope and the exit codes. Every decision —
@@ -94,6 +94,11 @@ var helpBlocks = []struct{ name, block string }{
                                      now on. Appended, newest wins: a moved
                                      repository is one command, and no task row
                                      changes.`},
+	{"pref", `  fs pref   --project P --role dev|review --agent KIND [--agent KIND]…
+                                     Which agent kinds a role is tried with, in
+                                     order, recorded as a row: dispatch uses the
+                                     first, and the plan prints it in the command
+                                     it names. A later row replaces the list.`},
 	{"plan", `  fs plan   [--project P] [--session S] [--all] [--format json|table]
                                      The next step for every open task, derived
                                      from rows: one command to run, or why there
@@ -118,7 +123,7 @@ Closed is written by fs done on success, never by report.
 The store is $MEMSTORE_DB, else ~/.memstore/memory.db. fs owns no store of its own.
 `
 
-// usageText is the whole interface: nine verbs and nothing else.
+// usageText is the whole interface: ten verbs and nothing else.
 func usageText() string {
 	var b strings.Builder
 	b.WriteString("Usage: fs <command> [flags]\n\n")
@@ -187,6 +192,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		data, err = dispatchCmd(rest)
 	case "path":
 		data, err = pathCmd(rest)
+	case "pref":
+		data, err = prefCmd(rest)
 	case "plan":
 		data, err = planCmd(rest)
 	case "reap":
@@ -448,6 +455,26 @@ func planCmd(args []string) (any, error) {
 		return tableOutput(renderPlan(report)), nil
 	}
 	return report, nil
+}
+
+// prefCmd records which agent kinds a role is tried with, in order.
+func prefCmd(args []string) (any, error) {
+	fs := newFlags("pref")
+	project := fs.String("project", "", "project scope the preference belongs to")
+	role := fs.String("role", "", "which work it applies to: dev or review")
+	var agents repeated
+	fs.Var(&agents, "agent", "an agent kind to try, in order; repeatable")
+	if err := parse(fs, args); err != nil {
+		return nil, err
+	}
+
+	s, err := openStore()
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+
+	return coord.SetPref(s, coord.PrefInput{Project: *project, Role: *role, Agents: agents})
 }
 
 // sessionDefault is the session the pane was started with. dispatch records it in

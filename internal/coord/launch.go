@@ -146,11 +146,10 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 	if err := memory.ValidID("task", in.Task); err != nil {
 		return DispatchResult{}, err
 	}
-	if in.Kind == "" {
-		in.Kind = "pi"
-	}
-	if err := memory.ValidID("kind", in.Kind); err != nil {
-		return DispatchResult{}, err
+	if in.Kind != "" {
+		if err := memory.ValidID("kind", in.Kind); err != nil {
+			return DispatchResult{}, err
+		}
 	}
 	scope := memory.Scope(in.Project)
 	rows, err := s.Rows(scope)
@@ -166,6 +165,20 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 	}
 	now := s.Now()
 	ix := memory.NewIndex(rows)
+	// The agent is the project's recorded preference first: a project that says dev
+	// work is tried with claude means it, and the plan prints what it says. A kind
+	// that could not be started earlier in this attempt is skipped, so the list is a
+	// fallback the rows decide rather than a retry this call performs.
+	named := in.Kind
+	events := eventsFor(ix, task.Tid, now)
+	heldClaim, heldNow := ix.Claim(task.Tid)
+	kind, failed, exhausted := pickKind(rows, events, task, heldClaim, heldNow, named)
+	if exhausted {
+		return DispatchResult{}, fmt.Errorf("every agent kind %s work lists for %s failed to start (%s): fix the launcher, record another list with `fs pref --project %s --role %s --agent …`, or name --kind",
+			task.Kind, task.Tid, strings.Join(prefAgents(rows, task.Kind), ", "), in.Project, task.Kind)
+	}
+	in.Kind = kind
+
 	if held, ok := ix.Claim(task.Tid); ok && held.Live(now) {
 		return DispatchResult{}, fmt.Errorf("task %s is held by session %s until %s: it is already being worked on",
 			task.Tid, held.Session, held.Expires().UTC().Format(time.RFC3339))
@@ -220,7 +233,15 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 			// leave the litter this round exists to remove.
 			_ = removeWorktree(repo, dir)
 		}
-		return DispatchResult{}, fmt.Errorf("launcher refused to start %s: %w", task.Tid, err)
+		// The failure is a fact worth keeping: the next dispatch asks for the kind
+		// after it, and the plan names that kind instead of repeating this one.
+		_ = recordKindFailure(s, scope, ix, task.Tid, sid, in.Kind, err)
+		next := nextKind(prefAgents(rows, task.Kind), failed, in.Kind)
+		if named != "" || next == "" {
+			return DispatchResult{}, fmt.Errorf("launcher refused to start %s with %s: %w", task.Tid, in.Kind, err)
+		}
+		return DispatchResult{}, fmt.Errorf("launcher refused to start %s with %s (%v); the next kind to try is %s: run fs plan",
+			task.Tid, in.Kind, err, next)
 	}
 
 	extra, err := json.Marshal(launchExtra{
