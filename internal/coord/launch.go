@@ -146,19 +146,27 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 	if err := memory.ValidID("task", in.Task); err != nil {
 		return DispatchResult{}, err
 	}
-	if in.Kind == "" {
-		in.Kind = "pi"
-	}
-	if err := memory.ValidID("kind", in.Kind); err != nil {
-		return DispatchResult{}, err
-	}
 	scope := memory.Scope(in.Project)
 	rows, err := s.Rows(scope)
 	if err != nil {
 		return DispatchResult{}, err
 	}
+
 	task, err := loadTask(rows, in.Task)
 	if err != nil {
+		return DispatchResult{}, err
+	}
+	if in.Kind == "" {
+		// The project's note names the kinds its roles are tried with, and nothing
+		// else may: a kind the caller did not name and the project did not write
+		// would be fs choosing an agent on nobody's behalf.
+		if ladder := agentLadder(rows, task.Kind); len(ladder) > 0 {
+			in.Kind = ladder[0]
+		} else {
+			in.Kind = "pi"
+		}
+	}
+	if err := memory.ValidID("kind", in.Kind); err != nil {
 		return DispatchResult{}, err
 	}
 	if task.done {

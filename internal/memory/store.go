@@ -85,15 +85,17 @@ func (s *Store) Now() time.Time { return s.Clock() }
 
 // Row is one fs row as memstore returned it. Extra is the caller's JSON: memory
 // carries it and reads only the two fields liveness needs, because knowing what
-// a task is belongs to coord. The row's title and text are not carried: nothing in
-// fs reads them — every answer is built from the key, the kind and Extra — so they
-// stay memstore's, readable by whoever browses the store.
+// a task is belongs to coord. Text is carried for one reader: the agent note a
+// project writes with memstore's own CLI to say which kinds its roles are tried
+// with (see coord.agentLadder). Nothing else reads it — every other answer is
+// built from the key, the kind and Extra, so a report's prose is never parsed.
 type Row struct {
 	ID       int64
 	Kind     string
 	Scope    string
 	OriginID string
 	Extra    string
+	Text     string
 	Ts       time.Time
 	Closed   bool
 }
@@ -240,6 +242,7 @@ func decode(mems []memstore.Memory, want string) []Row {
 			Scope:    m.Scope,
 			OriginID: m.OriginId,
 			Extra:    m.Extra,
+			Text:     m.Text,
 			Ts:       m.Ts,
 			Closed:   m.Status == "closed",
 		})

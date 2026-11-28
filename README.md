@@ -23,7 +23,7 @@ fs report --project P --session S --task TID --state S [--role dev|review|runtim
           [--command C --exit N] [--digest D] [--note TEXT]
           [--slot spec|tests|regression] [--none '<why>']
 fs done   --project P --session S --task TID [--note TEXT]
-fs dispatch --project P --task TID [--kind pi|claude|codex] [--dir DIR]
+fs dispatch --project P --task TID [--kind K] [--dir DIR]
             [--worktree] [--wait-seconds N]
 fs path   --project P --path DIR
 fs reap   [--project P]
@@ -38,6 +38,21 @@ before a live claim before a dispatch — because a plan that picks by preferenc
 second opinion about the protocol. A combination no branch names is reported as
 `unnamed` with its facts, never guessed, and a task fs cannot explain is a task nobody
 should dispatch blind.
+
+The agent a dispatch starts is the one the project recorded for that role, if it
+recorded one. The record is a note in the project's scope, written with memstore's own
+CLI, because a preference is data about a project and not an operation on the protocol:
+
+```sh
+memstore put -scope fs:P -kind knowledge -title agents \
+  -text 'fs.agents: dev = claude, opencode, pi | review = claude'
+```
+
+The first kind listed for the task's role is the one started; `--kind` answers one run
+and beats the note; no note means `pi`, as before. A note naming no kinds answers
+nothing, so a typo leaves the default standing instead of starting an agent nobody
+asked for. The newest note is the one that counts, and `plan` prints the kind it read,
+so a printed command never hides the row it depends on.
 
 The plan answers for the work in front of the reader, not for the whole board: a session
 sees the task it is bound to, a directory inside a project sees that project (the work

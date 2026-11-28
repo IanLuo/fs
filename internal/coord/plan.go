@@ -86,7 +86,13 @@ func Plan(s *memory.Store, in StatusInput) (PlanReport, error) {
 			if only != nil && !only[t.Tid] {
 				continue
 			}
-			out.Steps = append(out.Steps, stepOf(project, dir, t, byTid, ix, now, launches, live, blind))
+			// The project's note names the kind its role is tried with, and the
+			// command says so: a step that depends on a row shows the row's answer.
+			kind := ""
+			if ladder := agentLadder(byScope[scope], t.Kind); len(ladder) > 0 {
+				kind = ladder[0]
+			}
+			out.Steps = append(out.Steps, stepOf(project, dir, kind, t, byTid, ix, now, launches, live, blind))
 		}
 	}
 	return out, nil
@@ -211,7 +217,7 @@ func within(dir, base string) bool {
 }
 
 // stepOf is the precedence: first match wins, and every branch returns.
-func stepOf(project, dir string, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
+func stepOf(project, dir, kind string, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
 	launches map[string]launchExtra, live map[string]string, blind string) PlanStep {
 	step := PlanStep{Project: project, Task: t.Tid, Kind: t.Kind}
 	events := eventsFor(ix, t.Tid, now)
@@ -222,14 +228,24 @@ func stepOf(project, dir string, t Task, byTid map[string]Task, ix *memory.Index
 	alive := paneAlive(launches, live, t.Tid)
 
 	if t.ParentDev == "" {
-		return devStep(step, dir, t, byTid, ix, now, events, claim, liveClaim, launched, alive, blind)
+		return devStep(step, dir, kind, t, byTid, ix, now, events, claim, liveClaim, launched, alive, blind)
 	}
-	return reviewStep(step, t, byTid, ix, now, events, claim, liveClaim, launched, alive, blind)
+	return reviewStep(step, t, kind, byTid, ix, now, events, claim, liveClaim, launched, alive, blind)
 }
 
 // paneAlive says whether the launcher lists the pane fs recorded for a task. It is
 // false when fs launched nothing for it, which is a different fact from a gone
 // pane and is why the callers check the launch row separately.
+// kindFlag is the kind a printed command names. It is explicit whenever the project
+// recorded one, because a command that depends on a row must show that row: a
+// preference nobody can see is a preference nobody can check.
+func kindFlag(kind string) string {
+	if kind == "" {
+		return ""
+	}
+	return " --kind " + kind
+}
+
 func paneAlive(launches map[string]launchExtra, live map[string]string, tid string) bool {
 	ex, launched := launches[tid]
 	if !launched || ex.Pane == "" {
@@ -241,7 +257,7 @@ func paneAlive(launches map[string]launchExtra, live map[string]string, tid stri
 
 // devStep answers the development task: reported done, then alive, then held, then
 // unowned.
-func devStep(step PlanStep, dir string, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
+func devStep(step PlanStep, dir, kind string, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
 	events []Evidence, claim memory.Claim, liveClaim, launched, alive bool, blind string) PlanStep {
 	// Reported done is read first: the developer's next act — adding the review —
 	// is owed whether or not its pane is still drawing.
@@ -286,13 +302,13 @@ func devStep(step PlanStep, dir string, t Task, byTid map[string]Task, ix *memor
 	}
 	step.State = PlanUnowned
 	step.Reason = "nothing holds it, no agent fs started is alive, and no work is reported: the round needs a worker"
-	step.Command = fmt.Sprintf("fs dispatch --project %s --task %s --dir %s", step.Project, t.Tid, where)
+	step.Command = fmt.Sprintf("fs dispatch --project %s --task %s --dir %s%s", step.Project, t.Tid, where, kindFlag(kind))
 	return step
 }
 
 // reviewStep answers the review task: its tree, then its answers, then the close,
 // then whether anyone is working it.
-func reviewStep(step PlanStep, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
+func reviewStep(step PlanStep, t Task, kind string, byTid map[string]Task, ix *memory.Index, now time.Time,
 	events []Evidence, claim memory.Claim, liveClaim, launched, alive bool, blind string) PlanStep {
 	dev, ok := byTid[t.ParentDev]
 	if !ok {
@@ -351,7 +367,7 @@ func reviewStep(step PlanStep, t Task, byTid map[string]Task, ix *memory.Index, 
 	}
 	step.State = PlanReviewReady
 	step.Reason = fmt.Sprintf("%s reports a tree at %s and no reviewer is working it", dev.Tid, tree)
-	step.Command = fmt.Sprintf("fs dispatch --project %s --task %s --worktree", step.Project, t.Tid)
+	step.Command = fmt.Sprintf("fs dispatch --project %s --task %s --worktree%s", step.Project, t.Tid, kindFlag(kind))
 	return step
 }
 

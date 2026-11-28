@@ -341,7 +341,7 @@ func dispatchCmd(args []string) (any, error) {
 	fs := newFlags("dispatch")
 	project := fs.String("project", "", "the project scope the task lives in")
 	task := fs.String("task", "", "the task to start an agent for")
-	kind := fs.String("kind", "pi", "agent kind: pi, claude or codex")
+	kind := fs.String("kind", "", "agent kind; the project's note names it, else pi")
 	dir := fs.String("dir", "", "where the agent works; defaults to the task's recorded path")
 	waitSeconds := fs.Int("wait-seconds", 0,
 		"stay this many seconds for the agent to claim the task or report; 0 returns at once")
