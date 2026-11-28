@@ -108,7 +108,7 @@ func okData(t *testing.T, code int, env map[string]any) map[string]any {
 // must describe that verb rather than the whole interface.
 func TestHelpExitsZero(t *testing.T) {
 	scratch(t)
-	verbs := []string{"add", "claim", "report", "done", "dispatch", "reap", "path", "pref", "plan", "status"}
+	verbs := []string{"add", "claim", "report", "done", "dispatch", "reap", "path", "plan", "status"}
 
 	// Top-level help names every verb and describes none of them alone.
 	for _, args := range [][]string{{"--help"}, {"-h"}, {"help"}} {
@@ -235,33 +235,6 @@ func TestPlanTableIsForHumans(t *testing.T) {
 	// A format fs does not have is a malformed command line, not a refusal.
 	if code, _ := invoke(t, "plan", "--format", "yaml"); code != 2 {
 		t.Errorf("unknown format: exit %d, want 2", code)
-	}
-}
-
-// TestPrefIsARowThePlanReads: the preference is written once and read by the plan, so
-// the command it prints names the agent the project chose rather than the default.
-func TestPrefIsARowThePlanReads(t *testing.T) {
-	scratch(t)
-	tid, _ := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true")["task"].(string)
-	mustOK(t, "path", "--project", "p", "--path", t.TempDir())
-	pref := mustOK(t, "pref", "--project", "p", "--role", "dev", "--agent", "claude", "--agent", "pi")
-	if agents, _ := pref["agents"].([]any); len(agents) != 2 || agents[0] != "claude" {
-		t.Fatalf("pref = %v, want the list in the order it was given", pref)
-	}
-
-	code, env := invoke(t, "plan", "--project", "p")
-	steps, _ := okData(t, code, env)["steps"].([]any)
-	if len(steps) != 1 {
-		t.Fatalf("steps = %v, want one", steps)
-	}
-	step, _ := steps[0].(map[string]any)
-	if command, _ := step["command"].(string); !strings.Contains(command, "--kind claude") || !strings.Contains(command, tid) {
-		t.Fatalf("command = %q, want the preferred kind for %s", command, tid)
-	}
-
-	// A role nothing reads is a refusal, not a row written for nobody.
-	if code, _ := invoke(t, "pref", "--project", "p", "--role", "qa", "--agent", "pi"); code != 1 {
-		t.Errorf("unknown role: exit %d, want 1", code)
 	}
 }
 

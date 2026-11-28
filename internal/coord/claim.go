@@ -272,8 +272,6 @@ type eventExtra struct {
 	Note    string `json:"note,omitempty"`
 	Round   int    `json:"round,omitempty"`
 	Slot    string `json:"slot,omitempty"`
-	// Agent names the kind a launch-failed row is about. Nothing else writes it.
-	Agent string `json:"agent,omitempty"`
 }
 
 // Evidence is one recorded report as a reader sees it: what happened, who said
@@ -292,7 +290,6 @@ type Evidence struct {
 	// can then see that the specs were honoured, the tests were good and nothing
 	// broke, without asking the reviewer.
 	Slot    string     `json:"slot,omitempty"`
-	Agent   string     `json:"agent,omitempty"`
 	Session string     `json:"session"`
 	At      *time.Time `json:"at,omitempty"`
 	Age     *float64   `json:"age_seconds,omitempty"`
@@ -528,7 +525,6 @@ func eventsFor(ix *memory.Index, tid string, now time.Time) []Evidence {
 		out = append(out, Evidence{
 			State: ex.State, Role: ex.Role, Command: ex.Command, Exit: ex.Exit,
 			Digest: ex.Digest, Note: ex.Note, Round: ex.Round, Slot: ex.Slot,
-			Agent:   ex.Agent,
 			Session: sid, At: &at, Age: &age,
 			index: idx,
 		})

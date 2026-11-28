@@ -26,7 +26,6 @@ fs done   --project P --session S --task TID [--note TEXT]
 fs dispatch --project P --task TID [--kind pi|claude|codex] [--dir DIR]
             [--worktree] [--wait-seconds N]
 fs path   --project P --path DIR
-fs pref   --project P --role dev|review --agent KIND [--agent KIND]...
 fs reap   [--project P]
 fs plan   [--project P] [--session S] [--all] [--format json|table]
 fs status [--project P] [--session S] [--format json|table]
@@ -46,18 +45,6 @@ inside a nested project sees the inner one), and `--all` — or a directory in n
 shows every project. `dispatch` puts the session it minted into the pane's environment, so
 an agent it started asks `fs plan` and gets its own step without repeating an identifier it
 cannot know.
-
-`fs pref` records which agent kinds a role is tried with, in order: dev and review are two
-lists, a later row replaces the whole list, and `dispatch` uses the first. The plan prints the
-chosen `--kind` in the command it names, because a command whose agent comes from a row the
-reader cannot see is a decision taken behind their back. `--kind` on `dispatch` still overrides
-for one run.
-
-A kind the launcher refuses to start is recorded, not retried. The refusal names the next kind
-the project listed, and the plan carries it, so the ladder moves by rows: a project that lists
-`claude, opencode, pi` loses `claude` for that attempt the first time it cannot start, and after
-the last one the plan says `blocked-on-kind` instead of ordering a fourth try at a broken
-launcher.
 
 `--path` is resolved when the task is written, so `--path .` records the directory you ran
 it from, not a dot that means whatever directory the reader stands in.

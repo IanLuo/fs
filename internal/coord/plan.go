@@ -86,10 +86,7 @@ func Plan(s *memory.Store, in StatusInput) (PlanReport, error) {
 			if only != nil && !only[t.Tid] {
 				continue
 			}
-			// The agent a role was tried with is a recorded fact, so the command the
-			// plan prints carries it: a step that omitted it would dispatch with the
-			// built-in default and quietly disagree with the project's preference.
-			out.Steps = append(out.Steps, stepOf(project, dir, byScope[scope], t, byTid, ix, now, launches, live, blind))
+			out.Steps = append(out.Steps, stepOf(project, dir, t, byTid, ix, now, launches, live, blind))
 		}
 	}
 	return out, nil
@@ -214,33 +211,20 @@ func within(dir, base string) bool {
 }
 
 // stepOf is the precedence: first match wins, and every branch returns.
-func stepOf(project, dir string, rows []memory.Row, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
+func stepOf(project, dir string, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
 	launches map[string]launchExtra, live map[string]string, blind string) PlanStep {
 	step := PlanStep{Project: project, Task: t.Tid, Kind: t.Kind}
 	events := eventsFor(ix, t.Tid, now)
 	claim, held := ix.Claim(t.Tid)
 	liveClaim := held && claim.Live(now)
-	// The agent a role is tried with is a recorded fact, and a kind that already
-	// failed in this attempt is not a candidate: the command the plan prints carries
-	// the kind it means, so a reader never dispatches on a default the rows overruled.
-	kind, _, exhausted := pickKind(rows, events, t, claim, held, "")
 	step.Session = claim.Session
 	_, launched := launches[t.Tid]
 	alive := paneAlive(launches, live, t.Tid)
 
 	if t.ParentDev == "" {
-		return devStep(step, dir, kind, exhausted, t, byTid, ix, now, events, claim, liveClaim, launched, alive, blind)
+		return devStep(step, dir, t, byTid, ix, now, events, claim, liveClaim, launched, alive, blind)
 	}
-	return reviewStep(step, kind, exhausted, t, byTid, ix, now, events, claim, liveClaim, launched, alive, blind)
-}
-
-// kindFlag is the agent a preference names, as a flag, or nothing when the project
-// recorded none and the built-in default stands.
-func kindFlag(kind string) string {
-	if kind == "" {
-		return ""
-	}
-	return " --kind " + kind
+	return reviewStep(step, t, byTid, ix, now, events, claim, liveClaim, launched, alive, blind)
 }
 
 // paneAlive says whether the launcher lists the pane fs recorded for a task. It is
@@ -257,7 +241,7 @@ func paneAlive(launches map[string]launchExtra, live map[string]string, tid stri
 
 // devStep answers the development task: reported done, then alive, then held, then
 // unowned.
-func devStep(step PlanStep, dir, kind string, exhausted bool, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
+func devStep(step PlanStep, dir string, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
 	events []Evidence, claim memory.Claim, liveClaim, launched, alive bool, blind string) PlanStep {
 	// Reported done is read first: the developer's next act — adding the review —
 	// is owed whether or not its pane is still drawing.
@@ -300,20 +284,15 @@ func devStep(step PlanStep, dir, kind string, exhausted bool, t Task, byTid map[
 		step.Reason = why
 		return step
 	}
-	if exhausted {
-		step.State = PlanKindFailed
-		step.Reason = "every agent kind this project lists for the work failed to start: fix the launcher, or record another list with fs pref"
-		return step
-	}
 	step.State = PlanUnowned
 	step.Reason = "nothing holds it, no agent fs started is alive, and no work is reported: the round needs a worker"
-	step.Command = fmt.Sprintf("fs dispatch --project %s --task %s --dir %s%s", step.Project, t.Tid, where, kindFlag(kind))
+	step.Command = fmt.Sprintf("fs dispatch --project %s --task %s --dir %s", step.Project, t.Tid, where)
 	return step
 }
 
 // reviewStep answers the review task: its tree, then its answers, then the close,
 // then whether anyone is working it.
-func reviewStep(step PlanStep, kind string, exhausted bool, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
+func reviewStep(step PlanStep, t Task, byTid map[string]Task, ix *memory.Index, now time.Time,
 	events []Evidence, claim memory.Claim, liveClaim, launched, alive bool, blind string) PlanStep {
 	dev, ok := byTid[t.ParentDev]
 	if !ok {
@@ -370,14 +349,9 @@ func reviewStep(step PlanStep, kind string, exhausted bool, t Task, byTid map[st
 		step.Reason = blind + ": fs cannot tell whether its pane for this review is still running"
 		return step
 	}
-	if exhausted {
-		step.State = PlanKindFailed
-		step.Reason = "every agent kind this project lists for review work failed to start: fix the launcher, or record another list with fs pref"
-		return step
-	}
 	step.State = PlanReviewReady
 	step.Reason = fmt.Sprintf("%s reports a tree at %s and no reviewer is working it", dev.Tid, tree)
-	step.Command = fmt.Sprintf("fs dispatch --project %s --task %s --worktree%s", step.Project, t.Tid, kindFlag(kind))
+	step.Command = fmt.Sprintf("fs dispatch --project %s --task %s --worktree", step.Project, t.Tid)
 	return step
 }
 

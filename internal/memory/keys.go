@@ -25,7 +25,6 @@ const (
 	KindEvent  = "fs.event"
 	KindLaunch = "fs.launch"
 	KindPath   = "fs.path"
-	KindPref   = "fs.pref"
 )
 
 const (
@@ -35,7 +34,6 @@ const (
 	prefixEvent   = "ev"
 	prefixLaunch  = "launch"
 	prefixPath    = "path"
-	prefixPref    = "pref"
 )
 
 // TaskKey is the key of a task row.
@@ -70,15 +68,6 @@ func EventKey(tid, sid string, n int) string {
 // write a new row, so the binding appends rather than being rewritten.
 func PathKey(project string, n int) string {
 	return prefixPath + ":" + project + ":" + strconv.Itoa(n)
-}
-
-// PrefKey is the key of one project-level agent preference: the ordered kinds a
-// role is tried with. The project is in the key as well as the scope, and a role
-// is one key wide, because memstore's unique index is one key wide: two projects
-// appending `pref:1` would otherwise collide. The index makes each write a new
-// row, so a preference appends rather than being rewritten.
-func PrefKey(project, role string, n int) string {
-	return prefixPref + ":" + project + ":" + role + ":" + strconv.Itoa(n)
 }
 
 // ParseTask returns the task a key belongs to: a task key names its task, a
@@ -125,20 +114,6 @@ func ParseRound(key string) (int, bool) {
 		return 0, false
 	}
 	return round, true
-}
-
-// ParsePrefIndex returns the append index a preference key carries: what orders
-// two rows written under the same clock reading.
-func ParsePrefIndex(key string) (int, bool) {
-	p := strings.Split(key, ":")
-	if len(p) != 4 || p[0] != prefixPref {
-		return 0, false
-	}
-	n, err := strconv.Atoi(p[3])
-	if err != nil || n <= 0 {
-		return 0, false
-	}
-	return n, true
 }
 
 // ParsePathIndex returns the append index a path key carries, which is what
