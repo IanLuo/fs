@@ -8,6 +8,9 @@
   the user's memstore file. It owns no database, cache, event ledger or registry.
 - The reader of this repo is an agent that will change the claim path. The claim path is a
   safety argument, not plumbing — the docs below exist so it is not "simplified" away.
+- **Working a task: ask `fs plan` at the top of every turn.** `fs plan --project fs --session
+  <sid>` names the one next command, or why there is nothing to run. Run that command, then ask
+  again — never two steps from one answer, because the rows moved in between.
 
 ## How to run / build / test
 
