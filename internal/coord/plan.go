@@ -257,7 +257,9 @@ func reviewStep(step PlanStep, t Task, byTid map[string]Task, ix *memory.Index, 
 		step.Reason = fmt.Sprintf("its development task %s has no row in view", t.ParentDev)
 		return step
 	}
-	tree := newestDevDoneDigest(eventsFor(ix, dev.Tid, now))
+	devEvents := eventsFor(ix, dev.Tid, now)
+	tree := newestDevDoneDigest(devEvents)
+	treeAt := doneAt(devEvents)
 	if tree == "" {
 		step.State = PlanBlockedTree
 		step.Reason = fmt.Sprintf("%s has not reported dev-done with a digest: there is no tree to review yet", dev.Tid)
@@ -272,12 +274,17 @@ func reviewStep(step PlanStep, t Task, byTid map[string]Task, ix *memory.Index, 
 		step.Command = fmt.Sprintf("fs done --project %s --session %s --task %s", step.Project, claim.Session, t.Tid)
 		return step
 	}
-	if ev, ok := newestRefusal(events); ok {
+	// A refusal or a verdict answers one tree. A newer dev-done is a newer tree, so
+	// the older word is history: it says what happened to code that has been
+	// replaced, and reading it as current would leave the round with two steps that
+	// both wait — the developer's step waiting on the review, the review's step
+	// waiting on a fix that has already been made.
+	if ev, ok := newestRefusal(events); ok && answersCurrentTree(ev, treeAt) {
 		step.State = PlanGateRefused
 		step.Reason = "the gate declined to close: " + ev.Note
 		return step
 	}
-	if ev, ok := newestVerdict(events); ok && negativeState(ev.State) {
+	if ev, ok := newestVerdict(events); ok && negativeState(ev.State) && answersCurrentTree(ev, treeAt) {
 		step.State = PlanNeedsFix
 		step.Reason = fmt.Sprintf("this round ended in %s: the developer owes a fix, and this review is reopened with it", ev.State)
 		return step
@@ -352,6 +359,16 @@ func negativeAfter(reviews []Task, ix *memory.Index, now time.Time, reported tim
 		}
 	}
 	return "", false
+}
+
+// answersCurrentTree says whether a word was written about the tree that stands
+// now. A word with no time answers for itself: fs writes one only from rows that
+// carry a date, so an undated one is from before the record kept times.
+func answersCurrentTree(ev Evidence, treeAt time.Time) bool {
+	if ev.At == nil || treeAt.IsZero() {
+		return true
+	}
+	return !ev.At.Before(treeAt)
 }
 
 // newestVerdict is the newest decisive answer a review wrote. A slot answer is

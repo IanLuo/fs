@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/flagship-dev/flagship/internal/coord"
 	"github.com/flagship-dev/flagship/internal/memory"
@@ -202,6 +203,66 @@ func TestPlanNamesAFixAfterANegativeVerdict(t *testing.T) {
 	}
 	if !strings.Contains(got.Reason, "fail") {
 		t.Errorf("reason = %q, want the verdict named", got.Reason)
+	}
+}
+
+// TestPlanDispatchesASecondReviewRound: a fail answers the tree it judged. Once the
+// developer reports a new dev-done, the verdict is history and the review goes out
+// again — otherwise the developer waits on the review and the review waits on a fix
+// that has been made, and a plan-driven loop stops with nothing to run.
+func TestPlanDispatchesASecondReviewRound(t *testing.T) {
+	s, now := open(t)
+	task := add(t, s, "p")
+	claim(t, s, "p", "s-dev", task.Tid)
+	reviewTask := addReview(t, s, "p", task.Tid)
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: task.Tid, State: "dev-done", Digest: "aaa1111"})
+	claim(t, s, "p", "s-rev", reviewTask.Tid)
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: "s-rev", Task: reviewTask.Tid, Role: "review",
+		State: "fail", Note: "the new branch is untested",
+	})
+	// Past the reviewer's lease: a live claim is never dispatched over, and the fix
+	// takes longer than one.
+	*now = now.Add(memory.DefaultTTL + time.Minute)
+	claim(t, s, "p", "s-dev", task.Tid) // the fix took longer than a lease
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: task.Tid, State: "dev-done", Digest: "bbb2222"})
+
+	got := plan(t, s, coord.StatusInput{Launcher: &fakeLauncher{}})
+	if st := step(t, got, task.Tid); st.State != coord.PlanReviewOpen {
+		t.Fatalf("development step = %q, want %q", st.State, coord.PlanReviewOpen)
+	}
+	st := step(t, got, reviewTask.Tid)
+	if st.State != coord.PlanReviewReady {
+		t.Fatalf("review step = %q, want %q: a fail on the old tree does not close the new one", st.State, coord.PlanReviewReady)
+	}
+	if !strings.Contains(st.Command, "--worktree") {
+		t.Errorf("command = %q, want a review dispatch", st.Command)
+	}
+}
+
+// TestPlanDropsARefusalForAnOlderTree: a refusal answers the tree the gate looked
+// at. After a new dev-done, the review goes out again rather than repeating a
+// sentence about code that has been replaced.
+func TestPlanDropsARefusalForAnOlderTree(t *testing.T) {
+	s, now := open(t)
+	task := add(t, s, "p")
+	claim(t, s, "p", "s-dev", task.Tid)
+	reviewTask := addReview(t, s, "p", task.Tid)
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: task.Tid, State: "dev-done", Digest: "aaa1111"})
+	claim(t, s, "p", "s-rev", reviewTask.Tid)
+	if _, err := coord.Done(s, coord.DoneInput{Project: "p", Session: "s-rev", Task: reviewTask.Tid}); err == nil {
+		t.Fatal("done: want a refusal, got a close")
+	}
+	if st := step(t, plan(t, s, coord.StatusInput{Launcher: &fakeLauncher{}}), reviewTask.Tid); st.State != coord.PlanGateRefused {
+		t.Fatalf("state = %q, want %q", st.State, coord.PlanGateRefused)
+	}
+	*now = now.Add(memory.DefaultTTL + time.Minute)
+	claim(t, s, "p", "s-dev", task.Tid)
+	report(t, s, coord.ReportInput{Project: "p", Session: "s-dev", Task: task.Tid, State: "dev-done", Digest: "bbb2222"})
+
+	got := step(t, plan(t, s, coord.StatusInput{Launcher: &fakeLauncher{}}), reviewTask.Tid)
+	if got.State != coord.PlanReviewReady {
+		t.Fatalf("state = %q, want %q: the refusal was about the old tree", got.State, coord.PlanReviewReady)
 	}
 }
 
