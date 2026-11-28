@@ -529,8 +529,8 @@ func dispatchPrompt(task Task, project, sid, dir string, path string, in reviewI
 		// reviewer chooses the command that answers it.
 		b.WriteString("5. Answer the three questions the close asks, one --slot each, at the same digest. No answer, no close:\n")
 		b.WriteString("   spec        are the specs honoured? run the project's own spec check (observe, a test named for an acceptance criterion, or a demo script); when no spec governs this change, record the gap: --slot spec --none '<why>'\n")
-		b.WriteString("   tests       are the code and tests good? the declared checks above, plus scripts/changed-needs-test.sh <parent commit>: it exits non-zero when the change touches a non-test .go file and no test file, and prints one line to paste into --note\n")
-		b.WriteString("   regression  did this change break anything? go test -race ./... or the project's end-to-end suite, or the change's own test at the parent commit (it must fail there) and at this one (it must pass)\n")
+		b.WriteString("   tests       are the code and tests good? the declared checks above, and whether the change touched code without a test: say so in --note\n")
+		b.WriteString("   regression  did this change break anything? the project's end-to-end suite, or the change's own test at the parent commit (it must fail there) and at this one (it must pass)\n")
 		b.WriteString("   fs report --project " + project + " --session " + sid + " --task " + task.Tid +
 			" --slot spec|tests|regression --state pass --command '<what answered it>' --exit 0 --digest '<the commit under review>' --note '<one line>'\n\n")
 		b.WriteString("6. While you still have reading to do, keep the lease alive: " +

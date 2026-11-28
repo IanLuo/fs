@@ -304,11 +304,18 @@ func TestDispatchAsksAReviewerForChecks(t *testing.T) {
 	// already wasted the round.
 	for _, want := range []string{
 		"spec        are the specs honoured?", "--slot spec --none",
-		"tests       are the code and tests good?", "scripts/changed-needs-test.sh",
-		"regression  did this change break anything?", "go test -race",
+		"tests       are the code and tests good?", "touched code without a test",
+		"regression  did this change break anything?", "the project's end-to-end suite",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("reviewer prompt does not carry the slot protocol line %q:\n%s", want, prompt)
+		}
+	}
+	// The hints are project-neutral: fs serves every project, so it must not name a
+	// script or a Go command that the project under review may not have.
+	for _, unwanted := range []string{"scripts/changed-needs-test.sh", "go test -race"} {
+		if strings.Contains(prompt, unwanted) {
+			t.Errorf("reviewer prompt carries this repo's own command %q:\n%s", unwanted, prompt)
 		}
 	}
 }
