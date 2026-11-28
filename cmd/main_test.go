@@ -265,6 +265,28 @@ func TestPrefIsARowThePlanReads(t *testing.T) {
 	}
 }
 
+// TestBareDispatchUsesTheProjectsPreference: the flag has no default of its own, or a
+// caller who named no agent would dispatch one anyway and the recorded list could
+// never be read.
+func TestBareDispatchUsesTheProjectsPreference(t *testing.T) {
+	scratch(t)
+	tid, _ := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "true", "--path", t.TempDir())["task"].(string)
+	mustOK(t, "pref", "--project", "p", "--role", "dev", "--agent", "claude", "--agent", "pi")
+
+	stub := &stubLauncher{live: map[string]string{}, panes: map[string]string{}}
+	launcher = stub
+	if code, env := invoke(t, "dispatch", "--project", "p", "--task", tid); code != 0 {
+		t.Fatalf("dispatch = %d %v", code, env)
+	}
+	var kind string
+	for _, spec := range stub.specs {
+		kind = spec.Kind
+	}
+	if kind != "claude" {
+		t.Fatalf("started %q, want the first listed kind", kind)
+	}
+}
+
 // TestPlanUsesTheSessionThePaneWasGiven: dispatch puts the session in the pane's
 // environment, so an agent repeats no identifier it cannot know — and a bare plan
 // in that pane answers for its own task, not for the board.

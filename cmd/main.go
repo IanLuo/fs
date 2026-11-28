@@ -348,7 +348,10 @@ func dispatchCmd(args []string) (any, error) {
 	fs := newFlags("dispatch")
 	project := fs.String("project", "", "the project scope the task lives in")
 	task := fs.String("task", "", "the task to start an agent for")
-	kind := fs.String("kind", "pi", "agent kind: pi, claude or codex")
+	// Empty is "the caller named none": coord then reads the project's recorded
+	// list and falls back to pi. A non-empty default here would be a kind the
+	// caller never asked for, and the preference could never be read.
+	kind := fs.String("kind", "", "agent kind; the project's pref list, else pi")
 	dir := fs.String("dir", "", "where the agent works; defaults to the task's recorded path")
 	waitSeconds := fs.Int("wait-seconds", 0,
 		"stay this many seconds for the agent to claim the task or report; 0 returns at once")
