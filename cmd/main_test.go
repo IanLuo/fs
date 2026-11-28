@@ -108,7 +108,7 @@ func okData(t *testing.T, code int, env map[string]any) map[string]any {
 // must describe that verb rather than the whole interface.
 func TestHelpExitsZero(t *testing.T) {
 	scratch(t)
-	verbs := []string{"add", "claim", "report", "done", "dispatch", "reap", "path", "status"}
+	verbs := []string{"add", "claim", "report", "done", "dispatch", "reap", "path", "plan", "status"}
 
 	// Top-level help names every verb and describes none of them alone.
 	for _, args := range [][]string{{"--help"}, {"-h"}, {"help"}} {
@@ -197,6 +197,56 @@ func TestStatusTableIsForHumans(t *testing.T) {
 	// A format fs does not have is a malformed command line, not a refusal.
 	if code, _ := invoke(t, "status", "--format", "yaml"); code != 2 {
 		t.Errorf("unknown format: exit %d, want 2", code)
+	}
+}
+
+// TestPlanTableIsForHumans: the plan in one line per task, for a human, while the
+// default stays the envelope a script parses. The command is printed under the
+// step that named it, so the reader can copy it.
+func TestPlanTableIsForHumans(t *testing.T) {
+	scratch(t)
+	tid, _ := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it",
+		"--check", "go test ./...", "--path", t.TempDir())["task"].(string)
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"plan", "--format", "table"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, want 0: %s", code, stderr.String())
+	}
+	got := stdout.String()
+	if strings.Contains(got, `"ok"`) {
+		t.Errorf("--format table printed JSON:\n%s", got)
+	}
+	for _, want := range []string{coord.PlanUnowned, tid, "dev", "fs dispatch --project p --task " + tid} {
+		if !strings.Contains(got, want) {
+			t.Errorf("table is missing %q:\n%s", want, got)
+		}
+	}
+
+	// The default answer is the envelope, with one step per open task.
+	code, env := invoke(t, "plan")
+	steps, _ := okData(t, code, env)["steps"].([]any)
+	if len(steps) != 1 {
+		t.Fatalf("steps = %v, want one", steps)
+	}
+	if step, _ := steps[0].(map[string]any); step["task"] != tid || step["state"] != coord.PlanUnowned {
+		t.Fatalf("step = %v, want %s unowned", step, tid)
+	}
+
+	// A format fs does not have is a malformed command line, not a refusal.
+	if code, _ := invoke(t, "plan", "--format", "yaml"); code != 2 {
+		t.Errorf("unknown format: exit %d, want 2", code)
+	}
+}
+
+// TestPlanTableOnAnEmptyStore: nothing to do is a sentence, not a blank screen.
+func TestPlanTableOnAnEmptyStore(t *testing.T) {
+	scratch(t)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"plan", "--format", "table"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, want 0", code)
+	}
+	if got := stdout.String(); !strings.Contains(got, "nothing to do") {
+		t.Fatalf("empty plan = %q", got)
 	}
 }
 
