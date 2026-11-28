@@ -174,8 +174,8 @@ What each verb writes:
 
 ### Dispatch and reap
 
-`fs dispatch` is a convenience, not a scheduler: it starts **one** agent for **one**
-task and returns. There is no retry, no restart-on-crash and no fallback launcher.
+`fs dispatch` is the only way a worker session starts: it starts **one** agent for
+**one** task and returns. There is no retry, no restart-on-crash and no fallback launcher.
 
 ```text
 read only ──► refuse if: task closed · live holder · its agent still running · no directory
@@ -221,9 +221,11 @@ being rewritten, and `fs status` reports the directory each project would dispat
 "Still running" is asked of the launcher, never inferred from a clock: a lapsed lease
 means the session stopped writing, not that its process ended.
 
-`fs reap` closes an agent fs recorded when its round is over: the task is closed, its
-newest word is a `fail`/`blocked` verdict, or its lease lapsed and it holds nothing. A
-`refused` record is a gate refusal, not a verdict, so it never ends a round. A
+`fs reap` closes an agent fs recorded when its round is over: the task is closed, the
+agent answered a `fail`/`blocked` verdict that no newer claim or newer `dev-done` has
+retired — a later answer to another question does not undo the failed one — or its
+lease lapsed and it holds nothing. A `refused` record is a gate refusal, not a verdict,
+so it never ends a round. A
 live claim outranks an older verdict — a reviewer that re-claimed for the next round is
 working, not finished. A working agent is never closed, and neither is a pane fs has no
 launch row for: reap closes what fs opened.
@@ -236,7 +238,9 @@ a dead one, and only the launcher can tell them apart.
 ### Claim, the only intricate step
 
 ```text
-0. read: does the task exist, is it closed?          (a read decides nothing)
+0. read: launch:<tid>:<sid> and the task's state   (a read decides nothing)
+         the task is the one named, else the one the launch row names; with no
+         row, REFUSE here — before the bind
 1. Put session:<sid>  ── duplicate? ─► REFUSE: session spent, nothing else written
 2. read rows; current round = the highest seen
 3. live by another session? ─► REFUSE, naming holder and expiry
