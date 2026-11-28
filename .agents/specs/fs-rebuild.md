@@ -1,4 +1,4 @@
-<!-- specs:locked:8531695 2026-11-28 type=spec -->
+<!-- specs:locked:d9a7952 2026-11-28 type=spec -->
 
 ## Link contract
 - **upstream** (this doc relies on): none
