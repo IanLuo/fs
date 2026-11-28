@@ -2,6 +2,8 @@ package coord_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -432,5 +434,129 @@ func oldDevDone(t *testing.T, s *memory.Store, project, session, task string) {
 	if err := s.PutEvent(memory.Scope(project), task, session, ix.MaxEvent(task, session)+1,
 		"ready for review", `{"state":"dev-done","role":"dev","digest":"`+fixtureDigest+`"}`); err != nil {
 		t.Fatalf("old dev-done: %v", err)
+	}
+}
+
+// board is the plan as a caller sees it, with no project forced: the scope comes
+// from the flags and the directory, exactly as the CLI decides it.
+func board(t *testing.T, s *memory.Store, in coord.StatusInput) coord.PlanReport {
+	t.Helper()
+	got, err := coord.Plan(s, in)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	return got
+}
+
+// twoTasks writes one unowned task in each of two projects, each with its own
+// recorded directory, and returns the tasks.
+func twoTasks(t *testing.T, s *memory.Store) (string, string, string, string) {
+	t.Helper()
+	base := t.TempDir()
+	one, other := filepath.Join(base, "one"), filepath.Join(base, "two")
+	for _, dir := range []string{one, other} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+	}
+	a, b := add(t, s, "p"), add(t, s, "q")
+	if _, err := coord.SetPath(s, coord.PathInput{Project: "p", Path: one}); err != nil {
+		t.Fatalf("path p: %v", err)
+	}
+	if _, err := coord.SetPath(s, coord.PathInput{Project: "q", Path: other}); err != nil {
+		t.Fatalf("path q: %v", err)
+	}
+	return a.Tid, b.Tid, one, other
+}
+
+// TestPlanAnswersForTheDirectoryYouStandIn: an agent inside a project's directory
+// reads that project. The board is not the agent's business, and every step of it
+// is a command it must not run.
+func TestPlanAnswersForTheDirectoryYouStandIn(t *testing.T) {
+	s, _ := open(t)
+	mine, theirs, one, _ := twoTasks(t, s)
+
+	got := board(t, s, coord.StatusInput{Cwd: filepath.Join(one, "sub", "dir")})
+	if len(got.Steps) != 1 || got.Steps[0].Task != mine {
+		t.Fatalf("steps = %+v, want only %s", got.Steps, mine)
+	}
+	for _, st := range got.Steps {
+		if st.Task == theirs {
+			t.Fatalf("a directory in p also answered for q: %+v", st)
+		}
+	}
+}
+
+// TestPlanShowsTheBoardWhenNoProjectClaimsTheDirectory: a directory that is no
+// project's is not an error. It is the board, which is what a reader outside every
+// repository is asking about.
+func TestPlanShowsTheBoardWhenNoProjectClaimsTheDirectory(t *testing.T) {
+	s, _ := open(t)
+	mine, theirs, _, _ := twoTasks(t, s)
+
+	got := board(t, s, coord.StatusInput{Cwd: t.TempDir()})
+	if len(got.Steps) != 2 {
+		t.Fatalf("steps = %+v, want both projects", got.Steps)
+	}
+	if got.Steps[0].Task != mine && got.Steps[1].Task != theirs {
+		t.Fatalf("steps = %+v, want %s and %s", got.Steps, mine, theirs)
+	}
+}
+
+// TestPlanAllWidensToTheBoardFromAnywhere: the board is one flag away, and the flag
+// wins over the directory rather than being merged with it.
+func TestPlanAllWidensToTheBoardFromAnywhere(t *testing.T) {
+	s, _ := open(t)
+	_, _, one, _ := twoTasks(t, s)
+
+	if got := board(t, s, coord.StatusInput{Cwd: one, All: true}); len(got.Steps) != 2 {
+		t.Fatalf("--all from inside p: steps = %+v, want both projects", got.Steps)
+	}
+}
+
+// TestPlanTakesTheInnermostProject: projects nest, and the directory was named by
+// the inner binding. A prefix that is long is not the answer; a prefix that names
+// the directory is.
+func TestPlanTakesTheInnermostProject(t *testing.T) {
+	s, _ := open(t)
+	base := t.TempDir()
+	inner := filepath.Join(base, "inner")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	outerTask, innerTask := add(t, s, "outer"), add(t, s, "inner")
+	if _, err := coord.SetPath(s, coord.PathInput{Project: "outer", Path: base}); err != nil {
+		t.Fatalf("path outer: %v", err)
+	}
+	if _, err := coord.SetPath(s, coord.PathInput{Project: "inner", Path: inner}); err != nil {
+		t.Fatalf("path inner: %v", err)
+	}
+
+	got := board(t, s, coord.StatusInput{Cwd: inner})
+	if len(got.Steps) != 1 || got.Steps[0].Task != innerTask.Tid {
+		t.Fatalf("steps = %+v, want only the inner project's %s (not %s)", got.Steps, innerTask.Tid, outerTask.Tid)
+	}
+}
+
+// TestPlanDoesNotMatchAPrefixThatIsNotADirectory: /x/sub is not the parent of
+// /x/subway. A string prefix that stops inside a name names nothing.
+func TestPlanDoesNotMatchAPrefixThatIsNotADirectory(t *testing.T) {
+	s, _ := open(t)
+	base := t.TempDir()
+	named := filepath.Join(base, "sub")
+	for _, dir := range []string{named, filepath.Join(base, "subway")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+	}
+	add(t, s, "p")
+	add(t, s, "q")
+	if _, err := coord.SetPath(s, coord.PathInput{Project: "p", Path: named}); err != nil {
+		t.Fatalf("path p: %v", err)
+	}
+
+	got := board(t, s, coord.StatusInput{Cwd: filepath.Join(base, "subway")})
+	if len(got.Steps) != 2 {
+		t.Fatalf("steps = %+v, want the board: /x/subway is no part of /x/sub", got.Steps)
 	}
 }

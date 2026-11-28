@@ -3,7 +3,9 @@ package coord
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/flagship-dev/flagship/internal/memory"
@@ -138,6 +140,13 @@ const (
 // unbound session may see the project it names, and the user sees every project.
 func planScope(rows []memory.Row, ix *memory.Index, in StatusInput) (map[string]bool, map[string]bool, error) {
 	scopes := map[string]bool{}
+	// The directory is the weakest of the three facts, so it decides only when no
+	// flag does: a project named on the command line and a session's own binding
+	// both outrank where the reader happens to stand.
+	project := in.Project
+	if project == "" && !in.All {
+		project = projectAt(rows, in.Cwd)
+	}
 	switch {
 	case in.Session != "":
 		bound, isBound := ix.Binding(in.Session)
@@ -153,18 +162,52 @@ func planScope(rows []memory.Row, ix *memory.Index, in StatusInput) (map[string]
 			scopes[scope] = true
 			return scopes, map[string]bool{bound: true}, nil
 		}
-		if in.Project == "" {
+		if project == "" {
 			return nil, nil, fmt.Errorf("session %s holds no task: name --project to see what is available", in.Session)
 		}
-		scopes[memory.Scope(in.Project)] = true
-	case in.Project != "":
-		scopes[memory.Scope(in.Project)] = true
+		scopes[memory.Scope(project)] = true
+	case project != "":
+		scopes[memory.Scope(project)] = true
 	default:
 		for _, r := range rows {
 			scopes[r.Scope] = true
 		}
 	}
 	return scopes, nil, nil
+}
+
+// projectAt names the project whose newest recorded directory contains dir, or ""
+// when no project claims it. The longest match wins: a project can sit inside
+// another project's tree, and the inner binding is the one that named this
+// directory. A match has to end at a path separator, so /x/y never answers for
+// /x/yz — a prefix that is not a directory is not a parent.
+func projectAt(rows []memory.Row, dir string) string {
+	dir = filepath.Clean(strings.TrimSpace(dir))
+	if !filepath.IsAbs(dir) {
+		return ""
+	}
+	byScope := map[string][]memory.Row{}
+	for _, r := range rows {
+		byScope[r.Scope] = append(byScope[r.Scope], r)
+	}
+	best, bestLen := "", 0
+	for scope, of := range byScope {
+		project, ok := memory.Project(scope)
+		if !ok {
+			continue
+		}
+		base := projectDir(of)
+		if base == "" || !within(dir, base) || len(base) <= bestLen {
+			continue
+		}
+		best, bestLen = project, len(base)
+	}
+	return best
+}
+
+// within reports whether dir is base or sits under it.
+func within(dir, base string) bool {
+	return dir == base || strings.HasPrefix(dir, strings.TrimSuffix(base, "/")+"/")
 }
 
 // stepOf is the precedence: first match wins, and every branch returns.

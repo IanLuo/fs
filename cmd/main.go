@@ -94,13 +94,14 @@ var helpBlocks = []struct{ name, block string }{
                                      now on. Appended, newest wins: a moved
                                      repository is one command, and no task row
                                      changes.`},
-	{"plan", `  fs plan   [--project P] [--session S] [--format json|table]
+	{"plan", `  fs plan   [--project P] [--session S] [--all] [--format json|table]
                                      The next step for every open task, derived
                                      from rows: one command to run, or why there
                                      is nothing to run. Read-only — fs starts
                                      nothing here, so a caller runs the command
                                      and asks again. A session sees its own task;
-                                     the user sees every project.`},
+                                     inside a project, that project; --all or a
+                                     directory in no project shows every project.`},
 	{"status", `  fs status [--project P] [--session S] [--format json|table]
                                      What fs knows. A session sees only what its
                                      binding authorizes; the user sees every
@@ -418,8 +419,9 @@ func reapCmd(args []string) (any, error) {
 // nothing: the answer is a command, and running it is the caller's act.
 func planCmd(args []string) (any, error) {
 	fs := newFlags("plan")
-	project := fs.String("project", "", "one project; omit for every project")
-	session := fs.String("session", "", "this agent session's stable identity")
+	project := fs.String("project", "", "one project; omit for the directory you stand in")
+	session := fs.String("session", sessionDefault(), "this agent session's stable identity")
+	all := fs.Bool("all", false, "every project, wherever you stand")
 	format := fs.String("format", "json", "json, or table for a human-readable view")
 	if err := parse(fs, args); err != nil {
 		return nil, err
@@ -434,7 +436,8 @@ func planCmd(args []string) (any, error) {
 	}
 	defer s.Close()
 
-	report, err := coord.Plan(s, coord.StatusInput{Project: *project, Session: *session, Launcher: launcher})
+	cwd, _ := os.Getwd()
+	report, err := coord.Plan(s, coord.StatusInput{Project: *project, Session: *session, Cwd: cwd, All: *all, Launcher: launcher})
 	if err != nil {
 		return nil, err
 	}
@@ -445,6 +448,14 @@ func planCmd(args []string) (any, error) {
 		return tableOutput(renderPlan(report)), nil
 	}
 	return report, nil
+}
+
+// sessionDefault is the session the pane was started with. dispatch records it in
+// the pane's environment, so an agent that was handed work does not repeat an
+// identifier it has no way to learn. Empty is no session, and a verb that needs one
+// still refuses without it.
+func sessionDefault() string {
+	return strings.TrimSpace(os.Getenv("FS_SESSION"))
 }
 
 // statusCmd answers what fs knows, from rows alone. The default answer is the JSON

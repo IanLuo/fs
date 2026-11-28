@@ -41,6 +41,10 @@ type LaunchSpec struct {
 	Name string
 	Kind string
 	Dir  string
+	// Session is the identity fs minted for this attempt. The launcher puts it in
+	// the pane's environment, so `fs plan` in that pane answers for this task
+	// without the agent being told an identifier it cannot know.
+	Session string
 }
 
 // Handle is what a launcher returns and what a later Status or Close needs.
@@ -209,7 +213,7 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 	name := dispatchName(task.Tid, now)
 	prompt := dispatchPrompt(task, in.Project, sid, dir, s.Path(), reviewInputOf(rows, ix, now, task))
 
-	handle, err := l.Start(LaunchSpec{Name: name, Kind: in.Kind, Dir: dir})
+	handle, err := l.Start(LaunchSpec{Name: name, Kind: in.Kind, Dir: dir, Session: sid})
 	if err != nil {
 		if created {
 			// Nothing ever ran in the directory fs just made, and a refusal must not

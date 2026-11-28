@@ -45,7 +45,14 @@ func (h Herdr) bin() string {
 // can do anything a row would describe. See Prompt.
 func (h Herdr) Start(spec coord.LaunchSpec) (coord.Handle, error) {
 	bin := h.bin()
-	out, err := run(bin, "pane", "split", "--current", "--direction", "down", "--cwd", spec.Dir, "--no-focus")
+	args := []string{"pane", "split", "--current", "--direction", "down", "--cwd", spec.Dir, "--no-focus"}
+	if spec.Session != "" {
+		// The agent's identity travels in the environment, not in the prompt: the
+		// prompt is prose it may summarise, and `fs plan` with no flags has to know
+		// whose plan to answer.
+		args = append(args, "--env", "FS_SESSION="+spec.Session)
+	}
+	out, err := run(bin, args...)
 	if err != nil {
 		return coord.Handle{}, fmt.Errorf("herdr pane split: %w", err)
 	}

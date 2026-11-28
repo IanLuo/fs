@@ -238,6 +238,33 @@ func TestPlanTableIsForHumans(t *testing.T) {
 	}
 }
 
+// TestPlanUsesTheSessionThePaneWasGiven: dispatch puts the session in the pane's
+// environment, so an agent repeats no identifier it cannot know — and a bare plan
+// in that pane answers for its own task, not for the board.
+func TestPlanUsesTheSessionThePaneWasGiven(t *testing.T) {
+	scratch(t)
+	mine, _ := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "mine", "--check", "true")["task"].(string)
+	other, _ := mustOK(t, "add", "--none", noSpecFixture, "--project", "q", "--goal", "theirs", "--check", "true")["task"].(string)
+	mustOK(t, "claim", "--project", "p", "--session", "d-1", "--task", mine)
+
+	t.Setenv("FS_SESSION", "d-1")
+	code, env := invoke(t, "plan")
+	steps, _ := okData(t, code, env)["steps"].([]any)
+	if len(steps) != 1 {
+		t.Fatalf("steps = %v, want only the bound task's", steps)
+	}
+	if step, _ := steps[0].(map[string]any); step["task"] != mine {
+		t.Fatalf("step = %v, want %s (not %s)", step, mine, other)
+	}
+
+	// --all widens the project decision, not the session's: a session reads the task
+	// it is bound to, and asking for more projects does not loosen that.
+	code, env = invoke(t, "plan", "--all")
+	if steps, _ := okData(t, code, env)["steps"].([]any); len(steps) != 1 {
+		t.Fatalf("--all with a bound session: steps = %v, want the one task", steps)
+	}
+}
+
 // TestPlanTableOnAnEmptyStore: nothing to do is a sentence, not a blank screen.
 func TestPlanTableOnAnEmptyStore(t *testing.T) {
 	scratch(t)

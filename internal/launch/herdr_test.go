@@ -59,6 +59,40 @@ func TestStartSplitsAndStartsWithoutThePrompt(t *testing.T) {
 	}
 }
 
+// TestStartPutsTheSessionInThePanesEnvironment: the agent's identity is a fact the
+// pane carries, not a sentence in a prompt it may summarise. `fs plan` with no
+// flags then answers for the task it was given, in the pane it was given.
+func TestStartPutsTheSessionInThePanesEnvironment(t *testing.T) {
+	calls := stub(t, map[string]string{
+		"pane split": `{"result":{"pane":{"pane_id":"w1:p9"}}}`,
+	}, nil)
+
+	_, err := Herdr{}.Start(coord.LaunchSpec{Name: "fs-abc", Kind: "pi", Dir: "/tmp/x", Session: "d-abc-120000"})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if split := strings.Join((*calls)[0], " "); !strings.Contains(split, "--env FS_SESSION=d-abc-120000") {
+		t.Errorf("split = %q, want the session in the pane's environment", split)
+	}
+}
+
+// TestStartWithoutASessionPassesNoEnvironment: a launch that names no session puts
+// no variable in the pane. An empty identity is worse than none: the agent would
+// ask a plan that answers for nobody.
+func TestStartWithoutASessionPassesNoEnvironment(t *testing.T) {
+	calls := stub(t, map[string]string{
+		"pane split": `{"result":{"pane":{"pane_id":"w1:p9"}}}`,
+	}, nil)
+
+	_, err := Herdr{}.Start(coord.LaunchSpec{Name: "fs-abc", Kind: "pi", Dir: "/tmp/x"})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if split := strings.Join((*calls)[0], " "); strings.Contains(split, "FS_SESSION") {
+		t.Errorf("split = %q, want no environment", split)
+	}
+}
+
 // TestPromptCarriesTheNameAndTheWork: the agent is addressed by the name fs started
 // it with, and the prompt reaches it whole.
 func TestPromptCarriesTheNameAndTheWork(t *testing.T) {

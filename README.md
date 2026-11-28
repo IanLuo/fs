@@ -27,7 +27,7 @@ fs dispatch --project P --task TID [--kind pi|claude|codex] [--dir DIR]
             [--worktree] [--wait-seconds N]
 fs path   --project P --path DIR
 fs reap   [--project P]
-fs plan   [--project P] [--session S] [--format json|table]
+fs plan   [--project P] [--session S] [--all] [--format json|table]
 fs status [--project P] [--session S] [--format json|table]
 ```
 
@@ -38,6 +38,13 @@ before a live claim before a dispatch — because a plan that picks by preferenc
 second opinion about the protocol. A combination no branch names is reported as
 `unnamed` with its facts, never guessed, and a task fs cannot explain is a task nobody
 should dispatch blind.
+
+The plan answers for the work in front of the reader, not for the whole board: a session
+sees the task it is bound to, a directory inside a project sees that project (the work
+inside a nested project sees the inner one), and `--all` — or a directory in no project —
+shows every project. `dispatch` puts the session it minted into the pane's environment, so
+an agent it started asks `fs plan` and gets its own step without repeating an identifier it
+cannot know.
 
 `--path` is resolved when the task is written, so `--path .` records the directory you ran
 it from, not a dot that means whatever directory the reader stands in.

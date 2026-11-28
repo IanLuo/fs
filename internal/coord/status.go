@@ -21,6 +21,13 @@ type StatusInput struct {
 	// process view: every task's process then reads unknown, which is the truth —
 	// fs knows what it launched, not what is running.
 	Launcher Launcher
+
+	// Plan only. Cwd is where the reader stands: a directory inside a project
+	// names that project, so the plan answers for the work in front of the
+	// agent instead of for the whole board. All skips that: the board, on
+	// request, from anywhere.
+	Cwd string
+	All bool
 }
 
 // Process is what the launcher says about the agent fs started for a task.
