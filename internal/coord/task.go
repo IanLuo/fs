@@ -283,8 +283,8 @@ func loadTask(rows []memory.Row, tid string) (Task, error) {
 	return Task{}, fmt.Errorf("no task %s in this project", tid)
 }
 
-// allTasks decodes every task row in a listing, oldest first, so an eligible
-// queue is first-come. One pass: a listing is decoded once, not once per task.
+// allTasks decodes every task row in a listing, oldest first. One pass: a
+// listing is decoded once, not once per task.
 func allTasks(rows []memory.Row) []Task {
 	var out []Task
 	for _, r := range rows {

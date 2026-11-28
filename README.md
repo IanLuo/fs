@@ -115,14 +115,14 @@ The store is `$MEMSTORE_DB`, else `~/.memstore/memory.db`.
 A development task and its review are two tasks, worked by two sessions.
 
 ```text
-USER                     DEV AGENT (session s-dev)            REVIEW AGENT (session s-rev)
+USER                     DEV AGENT (session fs mints)         REVIEW AGENT (session fs mints)
 ────                     ─────────────────────────             ────────────────────────────
 fs add  ──► t-dev
-         claim s-dev ───► holds t-dev, round 1
+fs dispatch t-dev ──────► claim, holds t-dev, round 1
                           report progress
                           fs add --review-of t-dev ──────────► t-rev
                           report dev-done --digest <commit> ──► (not complete)
-                                                                claim s-rev
+                                                                fs dispatch t-rev ──► claim
                                                                 runs each declared check
                                                                 answers spec/tests/regression
                                                                 report pass+exit+--digest ──► fs done
@@ -134,11 +134,13 @@ anyone: fs status  (read-only; a session sees only its binding, the user sees ev
 
 ```bash
 fs add    --project demo --goal "ship X" --check "go test ./..."   # → t-dev
+fs dispatch --project demo --task t-dev   # mints the session, writes the launch row
 fs claim  --project demo --session s-dev --task t-dev              # binds + holds
 fs report --project demo --session s-dev --task t-dev --state progress --note "half done"
 fs add    --project demo --goal "review t-dev" --review-of t-dev   # → t-rev, checks inherited
 fs report --project demo --session s-dev --task t-dev --state dev-done \
           --digest "$(git rev-parse HEAD)" --note "parser wired"     # refused without --digest
+fs dispatch --project demo --task t-rev --worktree   # a fresh session at the dev-done tree
 fs claim  --project demo --session s-rev --task t-rev
 fs report --project demo --session s-rev --task t-rev --state pass --role review \
           --command "go test ./..." --exit 0 --digest "$(git rev-parse HEAD)"
@@ -146,8 +148,10 @@ fs done   --project demo --session s-rev --task t-rev              # closes t-re
 fs status --project demo            # user view;  --session s-dev gives the agent's own view
 ```
 
-`fs dispatch` starts the agent for you; `fs reap` closes the ones whose round is
-over. Both are optional — an agent session started by a harness works the same way.
+`fs dispatch` is the only way a worker session starts: it mints the session id,
+writes the launch record, and hands the task over. `fs reap` closes the agents
+whose round is over. A claim from a session with no launch record for the task is
+refused.
 
 ```bash
 fs dispatch --project demo --task t-dev      # fs mints a session id, starts one agent,
@@ -160,7 +164,7 @@ What each verb writes:
 | verb | rows written | notes |
 |---|---|---|
 | `add` | `fs.task` (`task:<tid>`) | no goal, no scope or no check is refused before any write; a review is refused while one open review of the same task has no verdict |
-| `claim` | `fs.bind` (`session:<sid>`), then `fs.claim` (`claim:<tid>:<round>`) | the bind is once per session and never expires |
+| `claim` | `fs.bind` (`session:<sid>`), then `fs.claim` (`claim:<tid>:<round>`) | a claim needs this session's `launch:<tid>:<sid>` row; with no `--task` it claims the task that row names; the bind is once per session and never expires |
 | `report` | `fs.event` (`ev:<tid>:<sid>:<n>`) | a check needs `--command` **and** `--exit`; a `dev-done` needs a `--digest` and an existing review task; a `--slot` needs a `--digest` and a `pass`, a `fail` or (for `spec` only) `--none '<why>'`; this write is also the keepalive |
 | `done` | one `fs.event` per closed task, then closes the review row, then the development row | each close carries `closed`, the tree it blessed and the directory the reviewer signed from, so a round's duration is computable from rows; a refusal records one `fs.event` saying why; refuses when the reviewer's digest differs from the developer's, and when the signature is made in the developer's checkout; refuses unless the three review questions are answered at the developer's digest, naming each unanswered one and the verb that answers it; removes a review checkout `fs` made, only while it is clean, and names one it kept |
 | `dispatch` | `fs.launch` (`launch:<tid>:<sid>`) | refuses a closed task, a live holder, a duplicate start, a directory that is not there, a review started in the developer's checkout, `--worktree` on a task that is not a review of a named tree, and an agent that never takes the prompt; a launcher failure is a refusal, never a retry |

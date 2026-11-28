@@ -45,7 +45,7 @@ type ClaimInput struct {
 //     comparison fs makes.
 //
 // A failure after step 1 leaves the session burned and holding nothing. That is
-// safe and accepted: the harness starts a new session.
+// safe and accepted: dispatch starts a new session.
 func Claim(s *memory.Store, in ClaimInput) (Task, error) {
 	if err := memory.ValidProject(in.Project); err != nil {
 		return Task{}, err
