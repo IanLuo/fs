@@ -271,7 +271,7 @@ func devStep(step PlanStep, dir, kind string, t Task, byTid map[string]Task, ix 
 		}
 		if word, ok := negativeAfter(reviews, ix, now, at); ok {
 			step.State = PlanNeedsFix
-			step.Reason = fmt.Sprintf("the review answered %s after the newest dev-done: the developer owes a fix and a new dev-done at a new commit", word)
+			step.Reason = fmt.Sprintf("the review answered %s after the newest dev-done: fix the code and commit it, then report the new dev-done — no fs verb runs until then", word)
 			return step
 		}
 		step.State = PlanReviewOpen
@@ -345,7 +345,7 @@ func reviewStep(step PlanStep, t Task, kind string, byTid map[string]Task, ix *m
 	}
 	if ev, ok := newestNegative(events); ok && answersCurrentTree(ev, treeAt) {
 		step.State = PlanNeedsFix
-		step.Reason = fmt.Sprintf("this round ended in %s%s: the developer owes a fix, and this review is reopened with it",
+		step.Reason = fmt.Sprintf("this round ended in %s%s: the developer owes a fix, and this review is reopened with it — no fs verb runs on it until a new dev-done names the commit",
 			ev.State, question(ev))
 		return step
 	}

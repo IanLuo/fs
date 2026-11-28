@@ -653,6 +653,55 @@ func TestStatusWithoutALauncherStillAnswers(t *testing.T) {
 	}
 }
 
+// TestReapClosesAReviewerThatFailedThenPassedTheOthers: the failed question
+// decided the round when it was written. Answers to the other two at the same
+// tree do not reopen it, so a reviewer that then idles — its lease kept alive by
+// its own writes — is closed, not left holding a round the plan calls needs-fix.
+func TestReapClosesAReviewerThatFailedThenPassedTheOthers(t *testing.T) {
+	s, _ := open(t)
+	dev, err := coord.Add(s, coord.AddInput{
+		Project: "p", Goal: "g", Checks: []string{"go test ./..."}, Spec: lockedDoc(t, "the rules")})
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	review := addReview(t, s, "p", dev.Tid)
+	claim(t, s, "p", "s-dev", dev.Tid)
+	devDone(t, s, "p", "s-dev", dev.Tid)
+	fake := &fakeLauncher{}
+	got, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: review.Tid, Dir: t.TempDir()}, fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: got.Session, Task: review.Tid}); err != nil {
+		t.Fatal(err)
+	}
+	// The spec question fails at the tree under review; tests and regression then
+	// pass at that same tree.
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: got.Session, Task: review.Tid, Role: "review",
+		State: "fail", Slot: "spec", Digest: fixtureDigest, Note: "the rule is missing",
+	})
+	for _, slot := range []string{"tests", "regression"} {
+		report(t, s, coord.ReportInput{
+			Project: "p", Session: got.Session, Task: review.Tid, Role: "review",
+			State: "pass", Slot: slot, Command: "check " + slot, Exit: exit(0), Digest: fixtureDigest,
+		})
+	}
+	// The reviewer idles, and its own progress report keeps the claim live.
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: got.Session, Task: review.Tid, State: "progress", Note: "waiting",
+	})
+	fake.status[got.Pane] = coord.StatusIdle
+
+	res, err := coord.Reap(s, coord.ReapInput{Project: "p"}, fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Closed) != 1 || !strings.Contains(res.Closed[0].Reason, "fail") {
+		t.Fatalf("reap = %+v, want one close with the failed question named", res)
+	}
+}
+
 // TestReapKeepsAReviewerThatReclaimed: round 2 is the same session id claiming
 // again after its lease lapsed. Its old `fail` is history — closing the pane then
 // would kill the round that had just restarted, which is how a review gets burned.

@@ -779,35 +779,68 @@ func reapCheckout(tasks map[string]Task, ix *memory.Index, now time.Time, ex lau
 // facts, never the clock alone: a verdict is a fact, a held claim is a fact, a
 // lapsed lease is a fact.
 //
-// Order matters. A live claim outranks an old verdict, because a reviewer refused
-// after a lapse re-claims for the next round with the same session id — its
-// previous `fail` is then history, not a reason to close the pane under it. Only
-// the session's newest word is read: a negative verdict ends the round, a progress
-// report means the agent is working. A completion refusal (`refused`) is not a
+// The scan looks past the session's newest word. The gate refuses to close until
+// every review question passes, so a question answered `fail` decided the round
+// when it was written; a reviewer that then answers the other two and idles has
+// still ended its round, and reading only the newest word would leave that pane
+// open on a round nobody is working.
+//
+// A verdict is history once a round has replaced it: written before the claim
+// that holds the task now (a reviewer that re-claimed after a lapse is working
+// the next round), or before the newest dev-done of the development task it
+// reviews (the developer answered it with a new tree). A live claim outranks such
+// a verdict for exactly that reason. A completion refusal (`refused`) is not a
 // verdict: it says the gate declined to close, not that a check failed, so it
 // never ends the round.
 func roundOver(task Task, ix *memory.Index, sid string, now time.Time) string {
 	if task.done {
 		return "task closed"
 	}
-	if held, ok := ix.Claim(task.Tid); ok && held.Session == sid && held.Live(now) {
+	held, holds := ix.Claim(task.Tid)
+	live := holds && held.Session == sid && held.Live(now)
+	if ev, ok := newestNegativeBy(eventsFor(ix, task.Tid, now), sid); ok && !retired(task, ix, ev, held, holds, now) {
+		return "round ended: " + ev.State
+	}
+	if live {
 		return ""
 	}
-	for _, ev := range eventsFor(ix, task.Tid, now) {
-		if ev.Session != sid {
+	if !holds || held.Session != sid {
+		return "no longer holds the task"
+	}
+	return "lease lapsed"
+}
+
+// newestNegativeBy is this session's newest word that ended a round for the worse:
+// a verdict, or one review question answered fail or blocked. It scans past the
+// newest word, because an answer to another question written later in the same
+// round does not undo the failed one.
+func newestNegativeBy(events []Evidence, sid string) (Evidence, bool) {
+	for _, ev := range events {
+		if ev.Session != sid || ev.Role != "review" || !negativeState(ev.State) {
 			continue
 		}
-		if ev.Role == "review" && (ev.State == "fail" || ev.State == "blocked") {
-			return "round ended: " + ev.State
+		return ev, true
+	}
+	return Evidence{}, false
+}
+
+// retired says a negative word belongs to a round that has already been replaced,
+// so it is history rather than a reason to close the pane. Two facts retire it: a
+// claim written after it, and a newer dev-done on the development task it reviews.
+// An undated word is never retired: fs writes one only from rows that carry a date.
+func retired(task Task, ix *memory.Index, ev Evidence, held memory.Claim, holds bool, now time.Time) bool {
+	if ev.At == nil {
+		return false
+	}
+	if holds && ev.At.Before(held.At) {
+		return true
+	}
+	if task.ParentDev != "" {
+		if at := doneAt(eventsFor(ix, task.ParentDev, now)); !at.IsZero() && ev.At.Before(at) {
+			return true
 		}
-		break // the session's newest word is not a verdict
 	}
-	if held, ok := ix.Claim(task.Tid); !ok || held.Session != sid {
-		return "no longer holds the task"
-	} else if !held.Live(now) {
-		return "lease lapsed"
-	}
-	return ""
+	return false
 }
 
 // launchScopes orders scopes so two reaps read the same way.

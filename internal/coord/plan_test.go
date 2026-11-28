@@ -242,6 +242,42 @@ func TestPlanDispatchesASecondReviewRound(t *testing.T) {
 	}
 }
 
+// TestPlanNeedsFixNamesTheWorkNotAWait: after a failed answer the next act is a
+// fix and a commit, and no fs verb runs before it. The step prints no command
+// because the dev-done digest does not exist yet, and its reason says so: a
+// worker that read an empty command as "wait" kept its lease alive on a round
+// that had already ended.
+func TestPlanNeedsFixNamesTheWorkNotAWait(t *testing.T) {
+	s, _ := open(t)
+	dev, err := coord.Add(s, coord.AddInput{
+		Project: "p", Goal: "g", Checks: []string{"go test ./..."}, Spec: lockedDoc(t, "the rules")})
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	claim(t, s, "p", "s-dev", dev.Tid)
+	reviewTask := addReview(t, s, "p", dev.Tid)
+	devDone(t, s, "p", "s-dev", dev.Tid)
+	claim(t, s, "p", "s-rev", reviewTask.Tid)
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: "s-rev", Task: reviewTask.Tid, Role: "review",
+		State: "fail", Slot: "spec", Digest: fixtureDigest, Note: "the rule is missing",
+	})
+
+	got := plan(t, s, coord.StatusInput{Launcher: &fakeLauncher{}})
+	for _, tid := range []string{dev.Tid, reviewTask.Tid} {
+		st := step(t, got, tid)
+		if st.State != coord.PlanNeedsFix {
+			t.Fatalf("%s: state = %q, want %q", tid, st.State, coord.PlanNeedsFix)
+		}
+		if st.Command != "" {
+			t.Errorf("%s: command = %q, want none: the dev-done digest does not exist yet", tid, st.Command)
+		}
+		if !strings.Contains(st.Reason, "no fs verb runs") {
+			t.Errorf("%s: reason = %q, want it to say no verb runs until the fix is committed", tid, st.Reason)
+		}
+	}
+}
+
 // TestPlanEndsTheRoundOnAFailedQuestion: the close refuses until all three questions
 // pass, so a question answered fail ends the round. A plan that read only overall
 // verdicts would leave the developer waiting on a review that has already answered.
