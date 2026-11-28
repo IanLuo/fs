@@ -1,8 +1,8 @@
-<!-- specs:locked:40d8720 2026-12-01 type=system-design -->
+<!-- specs:locked:a9dda36 2026-11-28 type=system-design -->
 
 ## Link contract
 - **upstream** (this doc relies on): .agents/specs/fs-rebuild.md
-- **referrers** (must cite this when they change): AGENTS.md, ../skills/skills/flagship/SKILL.md
+- **referrers** (must cite this when they change): /Users/ianluo/Documents/apps/skills/skills/flagship/SKILL.md
 
 # System design — fs coordination over shared memstore
 ## R1 Components & ownership
