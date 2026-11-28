@@ -1,6 +1,7 @@
 package coord_test
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -60,9 +61,21 @@ func addReview(t *testing.T, s *memory.Store, project, dev string) coord.Task {
 	return task
 }
 
+// seedLaunch records the launch row fs writes when it dispatches session for
+// task. A claim needs it — fs dispatch is the only way a worker session starts —
+// so a fixture that wants a claim to succeed seeds this instead of starting a
+// launcher. The extra is left empty: a claim reads the key, not the details.
+func seedLaunch(t *testing.T, s *memory.Store, project, task, session string) {
+	t.Helper()
+	if err := s.PutLaunch(memory.Scope(project), task, session, "test launch", ""); err != nil && !errors.Is(err, memory.ErrDuplicate) {
+		t.Fatalf("seed launch for %s: %v", task, err)
+	}
+}
+
 // claim takes a task for a session and fails the test if it cannot.
 func claim(t *testing.T, s *memory.Store, project, session, task string) coord.Task {
 	t.Helper()
+	seedLaunch(t, s, project, task, session)
 	got, err := coord.Claim(s, coord.ClaimInput{Project: project, Session: session, Task: task})
 	if err != nil {
 		t.Fatalf("claim %s for %s: %v", task, session, err)

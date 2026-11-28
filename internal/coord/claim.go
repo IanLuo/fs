@@ -29,9 +29,11 @@ type ClaimInput struct {
 //
 // The protocol, in order, and the order is the safety argument:
 //
-//  0. Reads only: which task, and is it claimable? A session that names a task that
-//     does not exist, or one already closed, is refused here — before the bind — so
-//     a typo does not burn an identity. Nothing here decides the claim.
+//  0. Reads only: which task, and did fs start this session for it? A session
+//     with no launch record for the task is refused here — before the bind — so a
+//     typo, or an identity fs never handed out, does not spend a session. With no
+//     task named, the task is the one the session's launch record names. Nothing
+//     here decides the claim.
 //  1. Put `session:<sid>`. Duplicate means the session is spent: refuse, write
 //     nothing else, name the task it is already bound to.
 //  2. Read the task's rows. The current round is the highest seen.
@@ -66,9 +68,9 @@ func Claim(s *memory.Store, in ClaimInput) (Task, error) {
 		ix := memory.NewIndex(rows)
 		now := s.Now()
 
-		// Which task, and is it claimable at all? These are reads: they decide
-		// nothing, and asking them before the bind keeps a mistyped task id from
-		// spending a session on work that does not exist.
+		// Step 0 — reads only: which task, and did fs start this session for it?
+		// The bind is the point of no return for an identity, so the launch record
+		// is checked first: a session fs never dispatched cannot hold work.
 		tid := in.Task
 		bound, isBound := ix.Binding(in.Session)
 		if isBound {
@@ -77,11 +79,19 @@ func Claim(s *memory.Store, in ClaimInput) (Task, error) {
 			}
 			tid = bound
 		} else if tid == "" {
-			t, ok := eligible(rows, ix, now)
-			if !ok {
-				return Task{}, fmt.Errorf("no eligible task in %s: every task there is held or closed", scope)
+			launched := launchedTasks(rows, in.Session)
+			switch len(launched) {
+			case 0:
+				return Task{}, fmt.Errorf("session %s has no launch record: dispatch starts the agent that claims work", in.Session)
+			case 1:
+				tid = launched[0]
+			default:
+				return Task{}, fmt.Errorf("session %s has launch records for %d tasks (%s); a session claims the one task it was dispatched for",
+					in.Session, len(launched), strings.Join(launched, ", "))
 			}
-			tid = t.Tid
+		}
+		if !launchedFor(rows, tid, in.Session) {
+			return Task{}, fmt.Errorf("session %s has no launch record for task %s: only a session fs dispatched for a task can claim it", in.Session, tid)
 		}
 		task, err := loadTask(rows, tid)
 		if err != nil {
@@ -142,7 +152,34 @@ func Claim(s *memory.Store, in ClaimInput) (Task, error) {
 		task.Session, task.Round = in.Session, round+1
 		return task, nil
 	}
-	return Task{}, fmt.Errorf("task %s: lost the claim three times to other sessions; nothing was held", in.Task)
+	return Task{}, fmt.Errorf("session %s lost the claim three times to other sessions; nothing was held", in.Session)
+}
+
+// launchedFor reports whether fs recorded starting session sid for task tid. The
+// key is the record — launch:<tid>:<sid> — so a row counts even when its extra
+// cannot be read: the claim needs the fact, not the details.
+func launchedFor(rows []memory.Row, tid, sid string) bool {
+	for _, r := range rows {
+		if r.Kind == memory.KindLaunch && r.Task() == tid && r.Session() == sid {
+			return true
+		}
+	}
+	return false
+}
+
+// launchedTasks returns the tasks fs recorded a launch for under sid, sorted so a
+// refusal that names them reads the same twice.
+func launchedTasks(rows []memory.Row, sid string) []string {
+	var out []string
+	for _, r := range rows {
+		if r.Kind == memory.KindLaunch && r.Session() == sid {
+			if tid := r.Task(); tid != "" {
+				out = append(out, tid)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // claimBase is the tree the work starts from: the checkout's HEAD, read as the
@@ -163,22 +200,6 @@ func claimBase(task Task) string {
 		return ""
 	}
 	return strings.TrimSpace(out)
-}
-
-// eligible picks the oldest open task with no live claim. Selection is a read and
-// carries no authority: whatever it picks, the claim that follows is what decides,
-// and a racer that picked the same task is refused by the claim key.
-func eligible(rows []memory.Row, ix *memory.Index, now time.Time) (Task, bool) {
-	for _, t := range allTasks(rows) {
-		if t.done {
-			continue
-		}
-		if held, ok := ix.Claim(t.Tid); ok && held.Live(now) {
-			continue
-		}
-		return t, true
-	}
-	return Task{}, false
 }
 
 // hold refuses unless session sid is bound to tid and still holds it. Every

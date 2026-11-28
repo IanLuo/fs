@@ -171,9 +171,7 @@ func TestAddRefusesAReviewOfClosedWork(t *testing.T) {
 	s, _ := open(t)
 	dev := add(t, s, "p")
 	review := addReview(t, s, "p", dev.Tid)
-	if _, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: "s-dev", Task: dev.Tid}); err != nil {
-		t.Fatal(err)
-	}
+	claim(t, s, "p", "s-dev", dev.Tid)
 	devDone(t, s, "p", "s-dev", dev.Tid)
 	claim(t, s, "p", "s-rev", review.Tid)
 	runCheck(t, s, "p", "s-rev", review.Tid, dev.Checks[0], 0)

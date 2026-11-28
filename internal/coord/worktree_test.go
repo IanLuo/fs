@@ -175,6 +175,11 @@ func TestDispatchWorktreeMakesTheReviewsCheckout(t *testing.T) {
 	// The launch row says fs made the directory, which is what licenses removing it.
 	var row map[string]any
 	for _, r := range launchRows(t, r.s, "p") {
+		// A claimed fixture seeds the launch row a dispatch would write, with no
+		// details; only the row fs wrote for this dispatch carries them.
+		if r.Extra == "" {
+			continue
+		}
 		if err := json.Unmarshal([]byte(r.Extra), &row); err != nil {
 			t.Fatalf("unreadable launch row: %v", err)
 		}

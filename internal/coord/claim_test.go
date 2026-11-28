@@ -54,6 +54,11 @@ func TestClaimBarrierGoroutines(t *testing.T) {
 	task := add(t, s, "p")
 
 	const racers = 8
+	// Every racer is a session fs dispatched for this task, so each has a launch
+	// record; the race is decided by the claim key, not by who may claim.
+	for i := 0; i < racers; i++ {
+		seedLaunch(t, s, "p", task.Tid, "s-"+strconv.Itoa(i))
+	}
 	var (
 		wg    sync.WaitGroup
 		mu    sync.Mutex
@@ -117,11 +122,16 @@ func TestClaimBarrierProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
+	const procs = 3
+	// Each helper session was dispatched for the task, so each has the launch
+	// record a claim reads. Every helper still shares one claim key.
+	for i := 0; i < procs; i++ {
+		seedLaunch(t, s, "p", task.Tid, "s-"+strconv.Itoa(i))
+	}
 	if err := s.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 
-	const procs = 3
 	gate := filepath.Join(t.TempDir(), "gate")
 	exe, err := os.Executable()
 	if err != nil {
@@ -285,6 +295,7 @@ func TestClaimRefusesAHeldTask(t *testing.T) {
 	s, now := open(t)
 	task := add(t, s, "p")
 	claim(t, s, "p", "s-1", task.Tid)
+	seedLaunch(t, s, "p", task.Tid, "s-2")
 
 	_, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: "s-2", Task: task.Tid})
 	if err == nil {
@@ -317,29 +328,60 @@ func TestClaimAlreadyMineIsFine(t *testing.T) {
 	}
 }
 
-// TestClaimNextEligibleSkipsHeldAndClosed covers the pull path: an agent asks for
-// work rather than naming a task.
-func TestClaimNextEligibleSkipsHeldAndClosed(t *testing.T) {
-	s, now := open(t)
+// TestClaimWithoutATaskResolvesFromTheLaunchRow: fs dispatch starts an agent for
+// one task and records it; a claim that names no task uses that record. A session
+// fs never started has nothing to resolve and is refused, naming the session.
+func TestClaimWithoutATaskResolvesFromTheLaunchRow(t *testing.T) {
+	s, _ := open(t)
 	first := add(t, s, "p")
 	second := add(t, s, "p")
 	claim(t, s, "p", "s-1", first.Tid)
 
-	got := claim(t, s, "p", "s-2", "")
+	// s-2 was dispatched for second, so it need not name the task.
+	seedLaunch(t, s, "p", second.Tid, "s-2")
+	got, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: "s-2"})
+	if err != nil {
+		t.Fatalf("claim with no task: %v", err)
+	}
 	if got.Tid != second.Tid {
-		t.Fatalf("claimed %s, want the only eligible task %s", got.Tid, second.Tid)
+		t.Fatalf("claimed %s, want the task its launch record names, %s", got.Tid, second.Tid)
 	}
-	// A third session finds nothing: one is held, one is now held too.
+
+	// A session with no launch record has no task to resolve, held or not.
 	if _, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: "s-3"}); err == nil {
-		t.Fatal("a third session found eligible work when there was none")
-	} else if !strings.Contains(err.Error(), "no eligible task") {
-		t.Fatalf("refusal = %q, want it to say there is no eligible task", err)
+		t.Fatal("a session fs never started claimed work")
+	} else if !strings.Contains(err.Error(), "s-3") || !strings.Contains(err.Error(), "launch") {
+		t.Fatalf("refusal = %q, want it to name the session and the missing launch", err)
 	}
-	// Once the leases lapse, the work is eligible again — chosen oldest first.
-	*now = now.Add(memory.DefaultTTL + time.Second)
-	got = claim(t, s, "p", "s-4", first.Tid)
-	if got.Tid != first.Tid {
-		t.Fatalf("claimed %s after expiry, want the oldest task %s", got.Tid, first.Tid)
+
+	// A named task the launch row does not name is refused too.
+	if _, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: "s-3", Task: first.Tid}); err == nil {
+		t.Fatal("a session claimed a task it was not dispatched for")
+	}
+}
+
+// TestClaimRefusesASessionFsNeverStarted: the launch record is checked before the
+// bind, so an identity fs never handed out cannot spend a session or write a row.
+func TestClaimRefusesASessionFsNeverStarted(t *testing.T) {
+	s, _ := open(t)
+	task := add(t, s, "p")
+	before := snapshot(t, s, "p")
+
+	_, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: "s-x", Task: task.Tid})
+	if err == nil {
+		t.Fatal("a session fs never started claimed a task")
+	}
+	if !strings.Contains(err.Error(), "s-x") || !strings.Contains(err.Error(), "launch") {
+		t.Fatalf("refusal = %q, want it to name the session and the missing launch", err)
+	}
+	if after := snapshot(t, s, "p"); after != before {
+		t.Fatalf("a refused claim wrote rows:\nbefore %v\nafter  %s", before, after)
+	}
+
+	// The record is the only thing that changes the answer.
+	seedLaunch(t, s, "p", task.Tid, "s-x")
+	if got := claim(t, s, "p", "s-x", task.Tid); got.Tid != task.Tid {
+		t.Fatalf("claimed %s after dispatch, want %s", got.Tid, task.Tid)
 	}
 }
 
@@ -349,6 +391,7 @@ func TestClaimNextEligibleSkipsHeldAndClosed(t *testing.T) {
 func TestClaimDoesNotBurnASessionOnABadTask(t *testing.T) {
 	s, _ := open(t)
 	task := add(t, s, "p")
+	seedLaunch(t, s, "p", "t-nosuchtask", "s-1")
 
 	if _, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: "s-1", Task: "t-nosuchtask"}); err == nil {
 		t.Fatal("a task that does not exist was claimed")

@@ -54,13 +54,14 @@ func TestScaleAtTenThousandTasks(t *testing.T) {
 		tasks, durations[0].Round(time.Millisecond),
 		durations[len(durations)/2].Round(time.Millisecond), p95.Round(time.Millisecond))
 
-	// Claim: one listing, one bind, one claim. Selection scans the project, so
-	// this is the worst case for the pull path.
+	// Claim: the task comes from the launch record; one listing, one launch
+	// lookup, one bind, one claim.
+	seedLaunch(t, s, "scale", "t-00000000", "s-scale")
 	start := time.Now()
 	if _, err := coord.Claim(s, coord.ClaimInput{Project: "scale", Session: "s-scale"}); err != nil {
 		t.Fatalf("claim: %v", err)
 	}
-	t.Logf("claim of the oldest eligible task among %d: %s", tasks, time.Since(start).Round(time.Millisecond))
+	t.Logf("claim resolved from the launch record among %d tasks: %s", tasks, time.Since(start).Round(time.Millisecond))
 
 	if p95 > time.Second {
 		t.Fatalf("status took %s at %d tasks; the target is under 1s", p95, tasks)

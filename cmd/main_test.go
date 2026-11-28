@@ -32,6 +32,10 @@ func scratch(t *testing.T) {
 	t.Helper()
 	t.Setenv("MEMSTORE_DB", filepath.Join(t.TempDir(), "memory.db"))
 	t.Setenv("HOME", t.TempDir()) // the log sink writes under ~/.fs/logs
+	// A pane's identity is not this test's input: a dispatched agent runs its
+	// checks with FS_SESSION in the environment, and a bare plan must not answer
+	// for someone else's session.
+	t.Setenv("FS_SESSION", "")
 
 	// No verb may reach the host's herdr, or the test would be testing the
 	// machine: a run on a laptop with herdr installed and one on a build host
@@ -168,6 +172,7 @@ func TestHelpFlagIsNotStolenFromAValue(t *testing.T) {
 func TestStatusTableIsForHumans(t *testing.T) {
 	scratch(t)
 	tid, _ := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "ship it", "--check", "go test ./...")["task"].(string)
+	seedLaunch(t, "p", tid, "s-1")
 	mustOK(t, "claim", "--project", "p", "--session", "s-1", "--task", tid)
 	mustOK(t, "report", "--project", "p", "--session", "s-1", "--task", tid, "--state", "progress")
 
@@ -245,6 +250,7 @@ func TestPlanUsesTheSessionThePaneWasGiven(t *testing.T) {
 	scratch(t)
 	mine, _ := mustOK(t, "add", "--none", noSpecFixture, "--project", "p", "--goal", "mine", "--check", "true")["task"].(string)
 	other, _ := mustOK(t, "add", "--none", noSpecFixture, "--project", "q", "--goal", "theirs", "--check", "true")["task"].(string)
+	seedLaunch(t, "p", mine, "d-1")
 	mustOK(t, "claim", "--project", "p", "--session", "d-1", "--task", mine)
 
 	t.Setenv("FS_SESSION", "d-1")
@@ -501,11 +507,13 @@ func TestFiveVerbsEndToOneCompletion(t *testing.T) {
 		t.Fatalf("add returned no task id: %v", add)
 	}
 
+	seedLaunch(t, "p", dev, "s-dev")
 	claimed := mustOK(t, "claim", "--project", "p", "--session", "s-dev", "--task", dev)
 	if claimed["session"] != "s-dev" || claimed["round"] != float64(1) {
 		t.Fatalf("claim = %v, want s-dev at round 1", claimed)
 	}
-	// A second session finds nothing eligible: the only task is held.
+	// A second session dispatched for the same task finds it held.
+	seedLaunch(t, "p", dev, "s-other")
 	if code, env := invoke(t, "claim", "--project", "p", "--session", "s-other"); code != 1 {
 		t.Fatalf("a second session claimed held work: %d %v", code, env)
 	}
@@ -543,6 +551,7 @@ func TestFiveVerbsEndToOneCompletion(t *testing.T) {
 		t.Fatalf("the developer completed its own task: %d %v", code, env)
 	}
 
+	seedLaunch(t, "p", rev, "s-rev")
 	mustOK(t, "claim", "--project", "p", "--session", "s-rev", "--task", rev)
 
 	// No recorded run yet: refused.
@@ -595,9 +604,11 @@ func TestReportDefaultsTheRoleFromTheTask(t *testing.T) {
 	dev, _ := add["task"].(string)
 	review := mustOK(t, "add", "--project", "p", "--goal", "review "+dev, "--review-of", dev)
 	rev, _ := review["task"].(string)
+	seedLaunch(t, "p", dev, "s-dev")
 	mustOK(t, "claim", "--project", "p", "--session", "s-dev", "--task", dev)
 	mustOK(t, "report", "--project", "p", "--session", "s-dev", "--task", dev,
 		"--state", "dev-done", "--digest", "abc123")
+	seedLaunch(t, "p", rev, "s-rev")
 	mustOK(t, "claim", "--project", "p", "--session", "s-rev", "--task", rev)
 
 	// No --role: the review task supplies it, and the report says so.
@@ -623,9 +634,11 @@ func TestSpecSlotNoneThroughTheCLI(t *testing.T) {
 	dev, _ := add["task"].(string)
 	review := mustOK(t, "add", "--project", "p", "--goal", "review "+dev, "--review-of", dev)
 	rev, _ := review["task"].(string)
+	seedLaunch(t, "p", dev, "s-dev")
 	mustOK(t, "claim", "--project", "p", "--session", "s-dev", "--task", dev)
 	mustOK(t, "report", "--project", "p", "--session", "s-dev", "--task", dev,
 		"--state", "dev-done", "--digest", "abc123")
+	seedLaunch(t, "p", rev, "s-rev")
 	mustOK(t, "claim", "--project", "p", "--session", "s-rev", "--task", rev)
 	mustOK(t, "report", "--project", "p", "--session", "s-rev", "--task", rev,
 		"--state", "pass", "--role", "review", "--command", "true", "--exit", "0", "--digest", "abc123")
@@ -681,9 +694,11 @@ func TestDoneSignsFromItsWorkingDirectory(t *testing.T) {
 	dev, _ := add["task"].(string)
 	review := mustOK(t, "add", "--project", "p", "--goal", "review "+dev, "--review-of", dev)
 	rev, _ := review["task"].(string)
+	seedLaunch(t, "p", dev, "s-dev")
 	mustOK(t, "claim", "--project", "p", "--session", "s-dev", "--task", dev)
 	mustOK(t, "report", "--project", "p", "--session", "s-dev", "--task", dev,
 		"--state", "dev-done", "--digest", "abc123")
+	seedLaunch(t, "p", rev, "s-rev")
 	mustOK(t, "claim", "--project", "p", "--session", "s-rev", "--task", rev)
 	mustOK(t, "report", "--project", "p", "--session", "s-rev", "--task", rev,
 		"--state", "pass", "--role", "review", "--command", "true", "--exit", "0", "--digest", "abc123")
@@ -765,6 +780,21 @@ func mustOK(t *testing.T, args ...string) map[string]any {
 		t.Fatalf("fs %s: exit %d: %v", strings.Join(args, " "), code, env)
 	}
 	return okData(t, code, env)
+}
+
+// seedLaunch writes the launch row a dispatched session would have, so a CLI test
+// can claim without starting a launcher. A claim reads the row's key, not its
+// details, so the extra is empty.
+func seedLaunch(t *testing.T, project, tid, sid string) {
+	t.Helper()
+	s, err := memory.Open(os.Getenv("MEMSTORE_DB"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer s.Close()
+	if err := s.PutLaunch(memory.Scope(project), tid, sid, "test launch", ""); err != nil {
+		t.Fatalf("seed launch for %s: %v", tid, err)
+	}
 }
 
 // slotPass records the three review questions as passed through the CLI: the

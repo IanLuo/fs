@@ -670,6 +670,7 @@ func TestDonePassesOnAPassingIndependentCheckSet(t *testing.T) {
 	if _, err := coord.Done(s, coord.DoneInput{Project: "p", Session: "s-rev", Task: review.Tid}); err == nil {
 		t.Fatal("a completed task was completed again; it must never be reopened")
 	}
+	seedLaunch(t, s, "p", dev.Tid, "s-fresh")
 	if _, err := coord.Claim(s, coord.ClaimInput{Project: "p", Session: "s-fresh", Task: dev.Tid}); err == nil {
 		t.Fatal("a closed task was claimable")
 	}

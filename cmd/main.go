@@ -41,7 +41,8 @@ var helpBlocks = []struct{ name, block string }{
                                      a verdict.`},
 	{"claim", `  fs claim  --project P --session S [--task TID]
                                      Bind this session to one task and hold it.
-                                     Without --task, the oldest eligible task.`},
+                                     Without --task, the task this session was
+                                     dispatched for.`},
 	{"report", `  fs report --project P --session S --task TID --state S
             [--role dev|review|runtime] [--command C --exit N]
             [--digest D] [--note TEXT]
@@ -250,12 +251,12 @@ func addCmd(args []string) (any, error) {
 }
 
 // claimCmd binds a session to one task and holds it. Without --task it takes the
-// oldest eligible one.
+// task the session's launch record names.
 func claimCmd(args []string) (any, error) {
 	fs := newFlags("claim")
 	project := fs.String("project", "", "project scope to claim in")
 	session := fs.String("session", "", "this agent session's stable identity")
-	task := fs.String("task", "", "claim this task rather than the next eligible one")
+	task := fs.String("task", "", "claim this task; without it, the one this session was dispatched for")
 	if err := parse(fs, args); err != nil {
 		return nil, err
 	}
