@@ -376,17 +376,19 @@ demo  /Users/me/src/demo
 
 ### Picking up a task whose session died
 
-The agent's context is gone and fs keeps no transcript, so a new session resumes from records.
+The agent's context is gone and fs keeps no transcript, so fs starts a fresh session and
+that session resumes from records.
 `evidence` in the JSON is every report the task carries, newest first, bounded at 20: `role`,
 `state`, `session`, `age_seconds`, `note`, `digest`, and for a check run the exact `command`
 and `exit`. A development report is what says where the work stopped.
 
 ```bash
 fs status --project P --format table            # LEASE lapsed, AGENT progress~ / dev-done~
-fs claim  --project P --session s-take --task T # round+1; reuse this id if you retry
+fs dispatch --project P --task T                # fs mints a fresh session and hands it the task
+fs claim  --project P --session "$FS_SESSION" --task T # round+1, in that session; reuse the id if you retry
 fs status --project P | jq -r '.data.projects[].tasks[] | select(.task=="T") | .evidence[0]'
 # then read the work: git status, git log, git diff — and run the declared checks
-fs report --project P --session s-take --task T --state progress --note "…" --digest "…"
+fs report --project P --session "$FS_SESSION" --task T --state progress --note "…" --digest "…"
 ```
 
 The last line is not bookkeeping: it is the keepalive, and it is the only thing the next
