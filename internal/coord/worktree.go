@@ -32,15 +32,25 @@ func runGit(dir string, args ...string) (string, error) {
 	return text, nil
 }
 
+// CheckoutMaker is a launcher that owns the checkout its agents run in. Orca
+// creates worktrees itself, and only a checkout it made can be selected by an
+// Orca agent launch. fs still records the directory, and removes it with git when
+// the round ends; Orca prunes the missing workspace.
+type CheckoutMaker interface {
+	MakeCheckout(repo, digest, name string) (string, error)
+}
+
 // mintReviewWorktree creates the review's own checkout at the tree the developer
 // reported finished, and returns the directory it made and the repository it came
 // from.
 //
-// The directory is a sibling of the repository, named after it and the digest, so
-// a human can see which round it belongs to and which repository it came from. A
-// caller that named a directory gets that one instead. A review task is the only
-// task this answers for: development work runs in the repository itself.
-func mintReviewWorktree(rows []memory.Row, ix *memory.Index, now time.Time, review Task, want string) (string, string, error) {
+// A launcher that owns its checkouts makes the directory. Otherwise it is a
+// sibling of the repository, named after it and the digest, so a human can see
+// which round it belongs to and which repository it came from. A caller that
+// named a directory gets that one instead, unless the launcher owns checkouts and
+// its own path cannot be chosen. A review task is the only task this answers for:
+// development work runs in the repository itself.
+func mintReviewWorktree(rows []memory.Row, ix *memory.Index, now time.Time, review Task, l Launcher, want string) (string, string, error) {
 	if review.ParentDev == "" {
 		return "", "", fmt.Errorf("--worktree is for a review task: %s is development work, which runs in its own checkout", review.Tid)
 	}
@@ -57,6 +67,18 @@ func mintReviewWorktree(rows []memory.Row, ix *memory.Index, now time.Time, revi
 	digest := newestDevDoneDigest(eventsFor(ix, dev.Tid, now))
 	if digest == "" {
 		return "", "", fmt.Errorf("%s has no dev-done digest, so there is no tree to review: %s reports dev-done with --digest first", dev.Tid, dev.Tid)
+	}
+	if maker, ok := l.(CheckoutMaker); ok {
+		if want != "" {
+			return "", "", fmt.Errorf("the launcher owns review checkouts, so --dir cannot choose one: dispatch the review again without --dir")
+		}
+		repo := filepath.Clean(dev.ProjectPath)
+		name := "fs-review-" + review.Tid + "-" + digest
+		dir, err := maker.MakeCheckout(repo, digest, name)
+		if err != nil {
+			return "", "", fmt.Errorf("cannot make the review's checkout from %s: %w", digest, err)
+		}
+		return dir, dev.ProjectPath, nil
 	}
 
 	dir, err := cleanPath(want)

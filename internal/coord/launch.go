@@ -11,7 +11,7 @@ import (
 )
 
 // Launcher is the whole of what fs knows about processes: start an agent, ask
-// which agents exist, close one. There is one implementation (herdr) and no
+// which agents exist, close one. fs configures one launcher and there is no
 // fallback. A launcher that cannot start is a misconfiguration and a refusal —
 // never a retry, because a broken launcher retried is a room full of agents
 // burning tokens.
@@ -41,9 +41,9 @@ type LaunchSpec struct {
 	Name string
 	Kind string
 	Dir  string
-	// Session is the identity fs minted for this attempt. The launcher puts it in
-	// the pane's environment, so `fs plan` in that pane answers for this task
-	// without the agent being told an identifier it cannot know.
+	// Session is the identity fs minted for this attempt. A launcher that can put
+	// it in the pane's environment does; the prompt always names it, so an agent
+	// started by a launcher that cannot still asks for its own plan.
 	Session string
 }
 
@@ -202,7 +202,7 @@ func Dispatch(s *memory.Store, in DispatchInput, l Launcher) (DispatchResult, er
 	var dir, repo string
 	created := false
 	if in.Worktree {
-		dir, repo, err = mintReviewWorktree(rows, ix, now, task, in.Dir)
+		dir, repo, err = mintReviewWorktree(rows, ix, now, task, l, in.Dir)
 		if err != nil {
 			return DispatchResult{}, err
 		}
@@ -469,9 +469,13 @@ func devDoneDigests(events []Evidence) []string {
 
 func dispatchPrompt(task Task, project, sid, dir string, path string, in reviewInput) string {
 	var b strings.Builder
+	b.WriteString("Run this first, in every shell you use: export FS_SESSION=" + sid)
 	if path != "" {
-		b.WriteString("Run this first, in every shell you use: export MEMSTORE_DB=" + path + "\n")
-		b.WriteString("(A new pane inherits the launcher's environment, not the caller's, so without it you would claim in a different store.)\n\n")
+		b.WriteString(" MEMSTORE_DB=" + path)
+	}
+	b.WriteString("\n")
+	if path != "" {
+		b.WriteString("(A new pane may inherit the launcher's environment, not the caller's, so without it you would claim in a different store.)\n\n")
 	}
 	b.WriteString("You are working in fs project " + project + ", in " + dir + ", as session " + sid + ".\n\n")
 	b.WriteString(standardLines(task))

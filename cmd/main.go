@@ -66,7 +66,7 @@ var helpBlocks = []struct{ name, block string }{
                                      (or --none for a spec slot no spec governs).
                                      The directory it is run from is recorded
                                      and may not be the developer's checkout.`},
-	{"dispatch", `  fs dispatch --project P --task TID [--kind pi|claude|codex] [--dir DIR]
+	{"dispatch", `  fs dispatch --project P --task TID [--kind pi|claude|codex|omp] [--dir DIR]
               [--worktree] [--wait-seconds N] [--caller-pane PANE]
                                      Start one agent for one task. fs chooses the
                                      session id, starts the process, records the
@@ -78,10 +78,13 @@ var helpBlocks = []struct{ name, block string }{
                                      the launch itself is always recorded.
                                      --worktree is for a review task: fs reads
                                      the developer's dev-done digest and makes
-                                     the reviewer's checkout with git worktree
-                                     add, then starts it there. fs removes that
-                                     checkout at a close only while it is clean;
-                                     a dirty one stays and the close names it.
+                                     the reviewer's checkout at that tree. A
+                                     launcher that owns its checkouts, such as
+                                     Orca, chooses the path and refuses --dir;
+                                     otherwise fs creates a git worktree. fs removes
+                                     that checkout at a close only while it is
+                                     clean; a dirty one stays and the close names
+                                     it.
                                      --caller-pane names the pane that asked, so
                                      the finished round can be addressed to it;
                                      it defaults to $HERDR_PANE_ID and is empty
@@ -153,9 +156,18 @@ func main() {
 }
 
 // launcher is the process view every verb uses. It is a variable so a cmd test can
-// answer without running the host's herdr: a test that shells out to whatever is
-// installed tests the machine, not fs.
-var launcher coord.Launcher = launch.Herdr{}
+// answer without running the host's Orca: a test that shells out to whatever is
+// installed tests the machine, not fs. Orca is the default because it is the
+// runtime these agents run in; FS_LAUNCHER=herdr selects the older launcher for a
+// host that still has herdr. There is no fallback between them.
+var launcher coord.Launcher = newLauncher()
+
+func newLauncher() coord.Launcher {
+	if os.Getenv("FS_LAUNCHER") == "herdr" {
+		return launch.Herdr{}
+	}
+	return launch.Orca{}
+}
 
 // run parses one invocation and returns its exit code. It is a function rather
 // than a body in main so the envelopes and the exit codes can be tested without

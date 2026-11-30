@@ -417,3 +417,85 @@ func TestReapKeepsADirtyCheckout(t *testing.T) {
 		t.Fatalf("the work in progress is gone: %v", err)
 	}
 }
+
+// checkoutLauncher is a launcher that owns its review checkouts, as Orca does.
+type checkoutLauncher struct {
+	*fakeLauncher
+	dir    string
+	repo   string
+	digest string
+	name   string
+}
+
+func (l *checkoutLauncher) MakeCheckout(repo, digest, name string) (string, error) {
+	l.repo, l.digest, l.name = repo, digest, name
+	if err := os.MkdirAll(l.dir, 0o755); err != nil {
+		return "", err
+	}
+	return l.dir, nil
+}
+
+// TestDispatchWorktreeUsesTheLaunchersCheckout: when the launcher owns the
+// checkout, fs starts the reviewer at the path the launcher made instead of
+// minting a git sibling it could not select.
+func TestDispatchWorktreeUsesTheLaunchersCheckout(t *testing.T) {
+	gitEnv(t)
+	repo, head := newRepo(t)
+	s, _ := open(t)
+	dev := devTaskIn(t, s, "p", repo)
+	claim(t, s, "p", "s-dev", dev.Tid)
+	review := addReview(t, s, "p", dev.Tid)
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done",
+		Digest: head, Note: "ready for review",
+	})
+
+	maker := &checkoutLauncher{
+		fakeLauncher: &fakeLauncher{},
+		dir:          filepath.Join(t.TempDir(), "orca-review"),
+	}
+	started, err := coord.Dispatch(s, coord.DispatchInput{
+		Project: "p", Task: review.Tid, Worktree: true,
+	}, maker)
+	if err != nil {
+		t.Fatalf("dispatch with --worktree: %v", err)
+	}
+	if started.Dir != maker.dir {
+		t.Errorf("checkout = %q, want the launcher's %q", started.Dir, maker.dir)
+	}
+	if maker.repo != repo || maker.digest != head || !strings.Contains(maker.name, review.Tid) {
+		t.Errorf("MakeCheckout(%q, %q, %q), want the repo, digest and task", maker.repo, maker.digest, maker.name)
+	}
+	if n := checkedOut(t, repo); n != 1 {
+		t.Errorf("git worktree list has %d entries, want the repository alone", n)
+	}
+}
+
+// TestDispatchWorktreeRefusesADirectoryWhenTheLauncherOwnsIt: fs cannot move an
+// Orca worktree to a caller's path, so it refuses instead of ignoring --dir.
+func TestDispatchWorktreeRefusesADirectoryWhenTheLauncherOwnsIt(t *testing.T) {
+	gitEnv(t)
+	repo, head := newRepo(t)
+	s, _ := open(t)
+	dev := devTaskIn(t, s, "p", repo)
+	claim(t, s, "p", "s-dev", dev.Tid)
+	review := addReview(t, s, "p", dev.Tid)
+	report(t, s, coord.ReportInput{
+		Project: "p", Session: "s-dev", Task: dev.Tid, State: "dev-done",
+		Digest: head, Note: "ready for review",
+	})
+
+	maker := &checkoutLauncher{
+		fakeLauncher: &fakeLauncher{},
+		dir:          filepath.Join(t.TempDir(), "orca-review"),
+	}
+	_, err := coord.Dispatch(s, coord.DispatchInput{
+		Project: "p", Task: review.Tid, Worktree: true, Dir: t.TempDir(),
+	}, maker)
+	if err == nil || !strings.Contains(err.Error(), "--dir") {
+		t.Fatalf("dispatch = %v, want a refusal naming --dir", err)
+	}
+	if maker.repo != "" {
+		t.Error("the launcher made a checkout after a refused --dir")
+	}
+}

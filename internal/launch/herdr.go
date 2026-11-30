@@ -1,10 +1,10 @@
 // Package launch is fs's only contact with processes. It starts one agent in one
-// pane, asks whether that agent is still working, and closes the pane again.
+// terminal, asks whether that agent is still working, and closes it again.
 //
-// It is deliberately one file and one implementation. fs is not a process
-// supervisor: there is no retry, no restart, no supervision loop, and no fallback
-// launcher. A launcher that fails is reported, because retrying a broken launcher
-// is how a single instruction becomes a room full of agents.
+// fs configures one launcher and there is no fallback between implementations.
+// It is not a process supervisor: there is no retry, no restart, and no
+// supervision loop. A launcher that fails is reported, because retrying a broken
+// launcher is how a single instruction becomes a room full of agents.
 package launch
 
 import (
@@ -16,7 +16,8 @@ import (
 	"github.com/flagship-dev/flagship/internal/coord"
 )
 
-// Herdr starts agents in herdr panes. It is the only launcher fs ships.
+// Herdr starts agents in herdr panes. It is the launcher for hosts that still use
+// herdr; Orca is the default.
 type Herdr struct {
 	// Bin is the herdr binary; empty means `herdr` from PATH.
 	Bin string
@@ -140,8 +141,11 @@ func (h Herdr) Close(handle coord.Handle) error {
 	return nil
 }
 
-// isGone recognises herdr's pane_not_found refusal. A close that fails because the
-// pane is absent has already achieved what it was asked to do.
+// isGone recognises a close that failed because the thing was already absent.
+// herdr says pane_not_found; Orca says terminal_not_found or stale.
 func isGone(err error) bool {
-	return strings.Contains(err.Error(), "pane_not_found")
+	msg := err.Error()
+	return strings.Contains(msg, "pane_not_found") ||
+		strings.Contains(msg, "terminal_not_found") ||
+		strings.Contains(msg, "terminal_handle_stale")
 }

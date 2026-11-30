@@ -57,9 +57,9 @@ so a printed command never hides the row it depends on.
 The plan answers for the work in front of the reader, not for the whole board: a session
 sees the task it is bound to, a directory inside a project sees that project (the work
 inside a nested project sees the inner one), and `--all` — or a directory in no project —
-shows every project. `dispatch` puts the session it minted into the pane's environment, so
-an agent it started asks `fs plan` and gets its own step without repeating an identifier it
-cannot know.
+shows every project. `dispatch` names the session it minted in the prompt, and puts it
+in the pane's environment when the launcher can, so an agent it started asks `fs plan`
+and gets its own step without repeating an identifier it cannot know.
 
 `--path` is resolved when the task is written, so `--path .` records the directory you ran
 it from, not a dot that means whatever directory the reader stands in.
@@ -176,6 +176,7 @@ What each verb writes:
 
 `fs dispatch` is the only way a worker session starts: it starts **one** agent for
 **one** task and returns. There is no retry, no restart-on-crash and no fallback launcher.
+Orca is the launcher; `FS_LAUNCHER=herdr` selects herdr on a host that still has it.
 
 ```text
 read only ──► refuse if: task closed · live holder · its agent still running · no directory
@@ -209,7 +210,7 @@ it does, and names the attempt it replaces: the no-retry rule is about a broken
 launcher, not an agent that never woke.
 
 The agent gets a prompt that names the store (`MEMSTORE_DB`), the session id to
-claim as, and every declared check — because a new pane inherits the launcher's
+claim as, and every declared check — because a new pane may inherit the launcher's
 environment, not the caller's. A reviewer is told to run the checks and report the
 real exit codes; a developer is told to create its review task before the `dev-done`,
 carry the commit in `--digest`, and start the review with `--worktree` afterwards.
@@ -254,14 +255,16 @@ makes. The order is bind, then claim: a failure after step 1 burns the session a
 nothing, which is safe — the fix is a new session, not a retry.
 
 A review task is dispatched into a checkout of its own. `fs dispatch --worktree` makes that
-checkout: fs reads the developer's newest `dev-done` digest and recorded path, runs `git
-worktree add` at a sibling of the repository (`<repo>-review-<short digest>`, or the `--dir`
-you name), records `worktree: true` on the launch row and starts the reviewer there — so the
-reviewer is independent by construction instead of by instruction. It is a refusal on a
-development task, on a round whose developer recorded no `dev-done` digest, and on one with
-no recorded path. `fs done` removes that checkout only when fs made it and `git status
---porcelain` is empty; a dirty one stays on disk and the close note names it, and a refused
-round keeps its checkout to continue in. There is no `--force` anywhere. Without
+checkout: fs reads the developer's newest `dev-done` digest and recorded path, makes a
+checkout at that tree (a sibling of the repository, `<repo>-review-<short digest>`, or the
+`--dir` you name), records `worktree: true` on the launch row and starts the reviewer there
+— so the reviewer is independent by construction instead of by instruction. A launcher that
+owns its checkouts, such as Orca, chooses the path instead; `--dir` is refused there because
+fs cannot move that checkout. It is a refusal on a development task, on a round whose
+developer recorded no `dev-done` digest, and on one with no recorded path. `fs done` removes
+that checkout only when fs made it and `git status --porcelain` is empty; a dirty one stays
+on disk and the close note names it, and a refused round keeps its checkout to continue in.
+There is no `--force` anywhere. Without
 `--worktree`, `--dir` is still compared with the development task's recorded path, both
 resolved through symlinks, and one directory is refused before an agent exists: the gate
 asks the same question again at the signature, so asking here spends a dispatch instead of a

@@ -230,7 +230,7 @@ func TestDispatchPinsTheStore(t *testing.T) {
 	if _, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
-	if !strings.Contains(fake.prompt(0), "export MEMSTORE_DB="+s.Path()) {
+	if !strings.Contains(fake.prompt(0), "MEMSTORE_DB="+s.Path()) {
 		t.Errorf("prompt does not pin the store %q:\n%s", s.Path(), fake.prompt(0))
 	}
 }
