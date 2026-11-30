@@ -478,6 +478,31 @@ func TestReapClosesALapsedRound(t *testing.T) {
 	}
 }
 
+// TestReapClosesAPaneTheLauncherNoLongerLists: a launcher can lose a handle
+// (Orca does after a restart) while its process still runs. Reap must still ask
+// the launcher to close it, or the reviewer outlives the round.
+func TestReapClosesAPaneTheLauncherNoLongerLists(t *testing.T) {
+	s, _ := open(t)
+	task := add(t, s, "p")
+	fake := &fakeLauncher{}
+	got, err := coord.Dispatch(s, coord.DispatchInput{Project: "p", Task: task.Tid, Dir: t.TempDir()}, fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(fake.status, got.Pane)
+
+	res, err := coord.Reap(s, coord.ReapInput{Project: "p"}, fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.closed) != 1 || fake.closed[0] != got.Pane {
+		t.Fatalf("launcher closed %v, want %s", fake.closed, got.Pane)
+	}
+	if len(res.Closed) != 1 || res.Closed[0].Reason != "agent gone" {
+		t.Fatalf("reap = %+v, want one close for a pane the launcher stopped listing", res)
+	}
+}
+
 // TestReapNeverTouchesAPaneFsDidNotOpen: no launch record, no close. The panes a
 // human opened are the human's.
 func TestReapNeverTouchesAPaneFsDidNotOpen(t *testing.T) {

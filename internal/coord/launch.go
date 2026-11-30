@@ -711,8 +711,14 @@ func Reap(s *memory.Store, in ReapInput, l Launcher) (ReapResult, error) {
 			reason := roundOver(task, ix, ex.Session, now)
 			switch {
 			case !alive:
-				// The agent is gone, so nothing can finish its round: the pane is
-				// already closed and the checkout it stood in has no reader left.
+				// List can miss a pane the launcher still owns: Orca drops a stale
+				// handle after a restart but can still kill its pty when asked.
+				// Close is idempotent, so ask; a failed close keeps the checkout.
+				if cerr := l.Close(handle); cerr != nil {
+					out.Kept = append(out.Kept, Reaped{Task: ex.Task, Session: ex.Session, Pane: ex.Pane, Name: ex.Name,
+						Reason: "close failed: " + cerr.Error()})
+					continue
+				}
 				out.Closed = append(out.Closed, Reaped{Task: ex.Task, Session: ex.Session, Pane: ex.Pane, Name: ex.Name,
 					Reason: "agent gone", Checkout: reapCheckout(tasks, ix, now, ex)})
 			case status == StatusWorking:
